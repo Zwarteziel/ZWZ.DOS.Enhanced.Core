@@ -9,7 +9,7 @@ plays shows up here.
 | Test | Game | What it goes through |
 |---|---|---|
 | `bh1942` | Battlehawks 1942 | start-up, main menu, training mission, 15 s of flight with stick input |
-| `tfh-bob` | Their Finest Hour | joystick question, title, credits, main menu |
+| `tfh-bob` | Their Finest Hour | mouse instead of joystick, credits, main menu, training flight, the cockpit |
 | `swotl` | Secret Weapons of the Luftwaffe | logo, title and credits over the 3D attract mode |
 | `bladewarrior` | Blade Warrior | logo, main menu, new game, walking, sword, map |
 | `shadowsorcerer` | Shadow Sorcerer | logo, title, opening text, journal, the map |
