@@ -3,7 +3,7 @@
 import os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 src = os.path.join(here, '..', 'third_party', 'dosbox-staging-shaders')
-out = os.path.join(here, '..', 'src', 'shaders_embedded.inc')
+out = os.path.join(here, '..', 'host', 'shaders_embedded.inc')
 files = [('SH_CRT_HYLLIAN', 'crt-hyllian.glsl'),
          ('SH_VGA_1080P', 'vga-1080p.glsl'),
          ('SH_VGA_1080P_FDS', 'vga-1080p-fake-double-scan.glsl'),

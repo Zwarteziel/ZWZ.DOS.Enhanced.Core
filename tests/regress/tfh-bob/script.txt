@@ -1,0 +1,7 @@
+# Their Finest Hour: joystick question, title, credits, main menu (menu input does not reach the game headless yet)
+3000 shot a03
+8000 shot a08
+14000 shot a14
+14500 key 1C
+20000 shot a20
+26000 shot a26

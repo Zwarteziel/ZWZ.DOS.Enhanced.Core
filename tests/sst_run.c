@@ -1,4 +1,4 @@
-#include "../src/cpu.h"
+#include "../pc/cpu.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

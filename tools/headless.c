@@ -12,9 +12,9 @@
  *                <ms> click <buttons>
  *                <ms> hires 1|0             (experimental high-res 3D view)
  *                <ms> hshot <name> <n>      (screenshot at 320n x 200n) */
-#include "../src/machine.h"
-#include "../src/hle.h"
-#include "../src/game.h"
+#include "../pc/machine.h"
+#include "../pc/hle.h"
+#include "../game.h"
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
