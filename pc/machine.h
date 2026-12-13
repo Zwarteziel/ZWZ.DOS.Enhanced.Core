@@ -155,6 +155,11 @@ typedef struct Machine {
      * tight loop that waits for the retrace instead of running every turn. */
     double retrace_hz;
     int retrace_idle;
+    /* a speed of its own for a phase of the game (e.g. a start-up at the
+     * speed of an old PC), set by the game profile: > 0 = the CPU runs at
+     * this many million instructions per second and the retrace comes at the
+     * monitor's 70 Hz, whatever ips and retrace_hz say. 0 = off. */
+    double phase_ips;
     uint64_t retrace_count;   /* retraces seen by the game */
     int saw_retrace, poll_3da_run;
     uint64_t last_3da_ic;
@@ -228,6 +233,8 @@ void machine_set_retrace(Machine *m, double hz, int idle);
 /* write an OPL register (0x000-0x1FF; 0x100+ = the OPL3's second bank) from
  * game code: the sound so far is made first, so the change starts now */
 void machine_opl_write(Machine *m, int reg, uint8_t v);
+/* make the sound up to now (so that audio_gen_pos is the present) */
+void machine_audio_sync(Machine *m);
 
 /* 1 when the game profile has a high-resolution 3D view (GAME.view) */
 int machine_has_hires(void);

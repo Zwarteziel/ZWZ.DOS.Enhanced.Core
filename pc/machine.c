@@ -204,7 +204,7 @@ static void opl_sync(Machine *m) {
         if (GAME.audio_tick && m->audio_gen_pos >= m->tick_next) {
             /* game code that runs once per millisecond of sound (FM effects) */
             m->in_tick = 1; GAME.audio_tick(m); m->in_tick = 0;
-            m->tick_next = m->audio_gen_pos + m->audio_rate / 1000.0;
+            m->tick_next = m->audio_gen_pos + m->audio_rate / (GAME.audio_tick_hz > 0 ? GAME.audio_tick_hz : 1000.0);
         }
         OPL3_GenerateResampled(&m->opl, s);
         uint32_t used = m->audio_wpos - m->audio_rpos;
@@ -263,6 +263,8 @@ static uint8_t opl_status(Machine *m) {
     if (st) st |= 0x80;
     return st | 0x06;  /* low bits as on a real OPL2 */
 }
+
+void machine_audio_sync(Machine *m) { if (!m->in_tick) opl_sync(m); }
 
 void machine_opl_write(Machine *m, int reg, uint8_t v) {
     if (!m->in_tick) opl_sync(m);
@@ -411,7 +413,7 @@ static uint8_t vga_in(Machine *m, uint16_t port) {
         /* the vertical retrace comes at the monitor's refresh rate (70 Hz on
          * VGA), or at m->retrace_hz: a game that waits for it once per frame
          * then runs at that frame rate when the emulated CPU is fast enough */
-        double frame = m->retrace_hz > 0 ? 1e6 / m->retrace_hz : VGA_FRAME_US;
+        double frame = m->retrace_hz > 0 && !(m->phase_ips > 0) ? 1e6 / m->retrace_hz : VGA_FRAME_US;
         double now = now_us(m);
         double t = fmod(now, frame);
         uint8_t r = 0;
@@ -824,7 +826,7 @@ void machine_run(Machine *m, double us) {
     double end = m->run_target_us;
     CPU *c = &m->cpu;
     int in3d = m->pace_fps > 0 && machine_in_3d(m);
-    m->ips_run = m->ips * (in3d ? m->pace_boost : 1.0);
+    m->ips_run = m->phase_ips > 0 ? m->phase_ips : m->ips * (in3d ? m->pace_boost : 1.0);
     if (!in3d) m->pace_stall = 0;
     while (m->time_us < end && !m->exited) {
         service_startup_keys(m);
@@ -869,7 +871,8 @@ void machine_run(Machine *m, double us) {
     }
 }
 
-uint64_t machine_frames(Machine *m) { return m->cpu.watch_hits; }
+/* games that wait for the retrace once per frame: the retraces they saw */
+uint64_t machine_frames(Machine *m) { return GAME.frame_by_retrace ? m->retrace_count : m->cpu.watch_hits; }
 
 static void pace_hold(Machine *m, CPU *c);
 
