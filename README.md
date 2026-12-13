@@ -1,6 +1,6 @@
 # ZWZ.DOS.Enhanced.Core
 
-The shared core of the Zwarteziel *Enhanced* projects, which run MS-DOS games on modern Windows from the original game files, with an SDL3 frontend, CRT shaders and modern controllers.
+The shared core of the my *Enhanced* projects, which run MS-DOS games on modern Windows from the original game files, with an SDL3 frontend, CRT shaders and modern controllers.
 
 This repository is not a program by itself. Each game repository contains a copy of it in its `core/` folder (as a git subtree), plus its own game profile and game code.
 
