@@ -26,6 +26,7 @@ typedef struct {
     int cow;                  /* opened for writing but read from the game folder: copied to the overlay on the first write */
     char name[160];           /* canonical, e.g. "C:\\SAVE\\GAME1.DAT" */
     char dosname[160];        /* the name as the program gave it (for GAME.file_event) */
+    uint32_t nread, nwritten; /* bytes, for FILE_CLOSED */
 } DosFile;
 
 /* a program that started another with EXEC */
@@ -158,6 +159,10 @@ typedef struct Machine {
      * send data" of intelligent mode that some AIL drivers use. The MIDI
      * goes to synth (machine_set_synth), rendered in step with the
      * emulation, at music_volume percent. */
+    /* the monitor's picture (GAME.scan_display): the last whole one, the
+     * one being scanned, the page it shows */
+    uint32_t *disp, *disp_work; int disp_w, disp_h, disp_ok;
+    uint32_t disp_start; double disp_next_us; int disp_band;
     int mpu_on, mpu_uart, mpu_wsd, mpu_param;
     uint8_t mpu_out[16]; int mpu_out_n;
     uint8_t midi_msg[520]; int midi_len, midi_need, midi_sysex; uint8_t midi_status;
@@ -205,6 +210,7 @@ typedef struct Machine {
     char cwd[26][128];        /* current directory per drive, without the drive or leading '\\', e.g. "" or "FE" */
     uint16_t last_error;
     uint8_t dos_ext_pending;  /* scan code owed after a 0 from INT 21h input */
+    double kb_wait_us;        /* the last time the program waited for a typed key (INT 16h/00h, DOS input) */
     int exited, exit_code;
     /* find first/next */
     char find_pattern[260];

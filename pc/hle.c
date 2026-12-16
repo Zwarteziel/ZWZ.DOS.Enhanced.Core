@@ -320,7 +320,11 @@ static int file_open(Machine *m, const char *path, int mode, int create, int exc
 static void file_close(Machine *m, int h) {
     DosFile *f = &m->files[h];
     if (!f->used) return;
-    if (--f->refs <= 0) { if (f->f) fclose(f->f); memset(f, 0, sizeof *f); }
+    if (--f->refs <= 0) {
+        if (f->f) fclose(f->f);
+        if (GAME.file_event && !f->device) GAME.file_event(m, FILE_CLOSED, f->dosname, f->nread, f->nwritten);
+        memset(f, 0, sizeof *f);
+    }
 }
 
 /* handles 0-4 are the standard devices */
@@ -657,7 +661,7 @@ static void int16(Machine *m) {
     uint16_t head = rd16(m, 0x40, 0x1A), tail = rd16(m, 0x40, 0x1C);
     switch (AHr) {
     case 0x00: case 0x10: {
-        if (head == tail) { block_retry(m); return; }
+        if (head == tail) { m->kb_wait_us = m->time_us; block_retry(m); return; }
         uint16_t k = rd16(m, 0x40, head);
         head = (uint16_t)(head + 2); if (head >= 0x3E) head = 0x1E;
         wr16(m, 0x40, 0x1A, head);
@@ -996,6 +1000,7 @@ static uint16_t create_process(Machine *m, const char *path, const uint8_t *cmdt
         machine_logf(m, 0, "loaded %s: PSP %04X (COM), block %04X paras\n", full, psp, blk);
     }
     free(data);
+    if (GAME.program_loaded) GAME.program_loaded(m, b, (uint16_t)(psp + 0x10));
     c->s[DS] = c->s[ES] = psp;
     CPU_W(c, AX) = 0; CPU_W(c, BX) = 0; CPU_W(c, CX) = 0xFF; CPU_W(c, DX) = psp;
     CPU_W(c, BP) = 0x091C; CPU_W(c, SI) = c->ip; CPU_W(c, DI) = CPU_W(c, SP);
@@ -1098,7 +1103,7 @@ static void int21(Machine *m) {
     switch (ah) {
     case 0x01: case 0x07: case 0x08: {
         int ch = dos_getch(m);
-        if (ch < 0) { block_retry(m); return; }
+        if (ch < 0) { m->kb_wait_us = m->time_us; block_retry(m); return; }
         setAL(c, (uint8_t)ch);
         break;
     }
@@ -1248,6 +1253,7 @@ static void int21(Machine *m) {
         for (uint32_t i = 0; i < got; i++) wr8(m, c->s[DS], (uint16_t)(R(DX) + i), buf[i]);
         machine_logf(m, 2, "read h%d %u -> %u\n", h, n, (unsigned)got);
         R(AX) = (uint16_t)got;
+        f->nread += got;
         if (GAME.file_event) GAME.file_event(m, FILE_READ, f->dosname, n, (unsigned)got);
         break;
     }
@@ -1280,6 +1286,7 @@ static void int21(Machine *m) {
         size_t put = fwrite(buf, 1, n, f->f);
         fflush(f->f);
         R(AX) = (uint16_t)put;
+        f->nwritten += (uint32_t)put;
         if (GAME.file_event) GAME.file_event(m, FILE_WRITTEN, f->dosname, n, (unsigned)put);
         break;
     }

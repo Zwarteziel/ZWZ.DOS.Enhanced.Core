@@ -383,6 +383,7 @@ static uint8_t sb_read(Machine *m, int reg) {
 /* ------------------------------------------------------------------ MPU-401 */
 static void midi_send(Machine *m, const uint8_t *msg, int len) {
     m->midi_count++;
+    if (GAME.midi_filter && !GAME.midi_filter(m, msg, len)) return;
     if (!m->synth) return;
     opl_sync(m);   /* emulated synths: render up to now, so the message plays now */
     synth_msg(m->synth, msg, len, now_us(m));
@@ -998,28 +999,32 @@ static const uint8_t font8x8[256][8] = {
 #include "font8x8.inc"
 };
 
-int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
-    if (GAME.overlay && GAME.overlay(m, rgba, w, h)) return 1;
+/* The picture from video memory: lines y0..y1-1 (all: 0, 9999) from the
+ * start address start_in (-1 = the CRTC's current one); with y0 > 0 only
+ * the planar modes draw anything (the monitor's bands, below). */
+static int render_lines(Machine *m, uint32_t *rgba, int *w, int *h, int y0, int y1, long start_in) {
     if (m->vmode == 0x13) {
         *w = 320; *h = 200;
         if (!m->planar) {
             const uint8_t *src = m->mem + 0xA0000;
             for (int i = 0; i < 64000; i++) rgba[i] = m->palette_rgba[src[i] & m->dac_mask];
         } else {
-            uint32_t start = ((uint32_t)m->crtc[0x0C] << 8) | m->crtc[0x0D];
+            uint32_t start = start_in >= 0 ? (uint32_t)start_in : ((uint32_t)m->crtc[0x0C] << 8) | m->crtc[0x0D];
             uint32_t stride = (uint32_t)m->crtc[0x13] * 2;
             if (!stride) stride = 80;
             int lines = (m->crtc[9] & 0x1F) ? 200 : 400;
             *h = lines;
-            for (int y = 0; y < lines; y++)
+            if (y1 > lines) y1 = lines;
+            for (int y = y0; y < y1; y++)
                 for (int x = 0; x < 320; x++) {
                     uint32_t off = (start + y * stride + (x >> 2)) & 0xFFFF;
                     rgba[y * 320 + x] = m->palette_rgba[m->vram[(x & 3) * 65536 + off] & m->dac_mask];
                 }
         }
-        if (m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
+        if (y0 == 0 && m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
         return 1;
     }
+    if (y0 > 0) { *w = 640; *h = 200; return 1; }
     if (m->vmode == 0x04 || m->vmode == 0x05) {
         /* CGA 320x200x4: two interleaved banks at B800:0000 / B800:2000 */
         static const uint8_t cgapal[16][3] = {
@@ -1043,9 +1048,10 @@ int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
         int W = m->vmode == 0x0D ? 320 : 640;
         int H = m->vmode == 0x12 ? 480 : (m->vmode == 0x10 ? 350 : 200);
         *w = W; *h = H;
-        uint32_t start = ((uint32_t)m->crtc[0x0C] << 8) | m->crtc[0x0D];
+        uint32_t start = start_in >= 0 ? (uint32_t)start_in : ((uint32_t)m->crtc[0x0C] << 8) | m->crtc[0x0D];
         uint32_t stride = W / 8;
-        for (int y = 0; y < H; y++)
+        if (y1 > H) y1 = H;
+        for (int y = y0; y < y1; y++)
             for (int x = 0; x < W; x++) {
                 uint32_t off = (start + y * stride + (x >> 3)) & 0xFFFF;
                 int bit = 7 - (x & 7), ci = 0;
@@ -1061,9 +1067,10 @@ int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
             GAME.palette(m, pal, rgba, W, H);
             for (int i = 0; i < W * H; i++) rgba[i] = pal[rgba[i] & 15];
         }
-        if (m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
+        if (y0 == 0 && m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
         return 1;
     }
+    if (y0 > 0) { *w = 640; *h = 200; return 1; }
     /* text mode 80x25 rendered with 8x8 font -> 640x200 */
     *w = 640; *h = 200;
     static const uint8_t ega[16][3] = {
@@ -1083,6 +1090,55 @@ int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
             }
         }
     return 1;
+}
+
+/* The picture as a monitor shows it (GAME.scan_display): as on a VGA card,
+ * the start address (the page shown) is taken at the start of the vertical
+ * retrace, and the lines are read in DISP_BANDS bands at the time the beam
+ * passes them. So a page flip only shows from the next frame on, and what a
+ * game draws in a page that is being shown is seen in that frame, as on a
+ * real PC. From Shadow Sorcerer Enhanced. */
+#define DISP_BANDS 8
+static void display_band(Machine *m, int band) {
+    int w, h;
+    if (!m->disp) { m->disp = calloc(640 * 480, 4); m->disp_work = calloc(640 * 480, 4); }
+    render_lines(m, m->disp_work, &w, &h, 0, 0, (long)m->disp_start);   /* the size only */
+    int y0 = (band - 1) * h / DISP_BANDS, y1 = band * h / DISP_BANDS;
+    render_lines(m, m->disp_work, &w, &h, y0, y1, (long)m->disp_start);
+    if (GAME.display_band) GAME.display_band(m, y0, y1, band, DISP_BANDS);
+    if (band == DISP_BANDS) {
+        memcpy(m->disp, m->disp_work, (size_t)w * (size_t)h * 4);
+        m->disp_w = w; m->disp_h = h; m->disp_ok = 1;
+        m->disp_start = ((uint32_t)m->crtc[0x0C] << 8) | m->crtc[0x0D];   /* the retrace starts, with the next page */
+    }
+}
+/* the time at which band b (1..DISP_BANDS) of frame k has been scanned; the
+ * last one ends where the next vertical retrace starts */
+static double band_time(int64_t k, int b) {
+    return (double)(k + 1) * VGA_FRAME_US + b * (VGA_FRAME_US - VGA_RETRACE_US) / DISP_BANDS;
+}
+static void display_schedule(Machine *m) {
+    int64_t k = (int64_t)floor(m->time_us / VGA_FRAME_US) - 1;
+    for (;;) {
+        for (int b = 1; b <= DISP_BANDS; b++) {
+            double t = band_time(k, b);
+            if (t > m->time_us) { m->disp_next_us = t; m->disp_band = b; return; }
+        }
+        k++;
+    }
+}
+
+int machine_raw_render;   /* tests: the memory as it is now, not the monitor's picture */
+int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
+    if (GAME.overlay && GAME.overlay(m, rgba, w, h)) return 1;
+    int r;
+    if (GAME.scan_display && m->disp_ok && !machine_raw_render) {
+        *w = m->disp_w; *h = m->disp_h;
+        memcpy(rgba, m->disp, (size_t)m->disp_w * (size_t)m->disp_h * 4);
+        r = 1;
+    } else r = render_lines(m, rgba, w, h, 0, 9999, -1);
+    if (r && GAME.render_over) GAME.render_over(m, rgba, *w, *h);
+    return r;
 }
 
 const uint8_t *machine_font8x8(void) { return &font8x8[0][0]; }
@@ -1193,6 +1249,11 @@ void machine_run(Machine *m, double us) {
         double next = end;
         if (m->next_irq0_us < next) next = m->next_irq0_us;
         if (m->sb_on) { double sbn = sb_next_event(m); if (sbn < next) next = sbn > m->time_us ? sbn : m->time_us + 1; }
+        if (GAME.scan_display) {   /* the monitor: the start address at the retrace, then the lines as the beam passes them */
+            if (m->disp_next_us <= 0 || m->disp_next_us > m->time_us + VGA_FRAME_US) display_schedule(m);
+            if (m->time_us >= m->disp_next_us) { display_band(m, m->disp_band); display_schedule(m); }
+            if (m->disp_next_us < next) next = m->disp_next_us;
+        }
         if (m->kbq_head != m->kbq_tail && m->kb_next_us < next && m->kb_next_us > m->time_us) next = m->kb_next_us;
         if (!c->halted) m->idle_until = 0; /* woken early by an interrupt */
         if (c->halted && m->idle_until > 0) {
@@ -1591,6 +1652,7 @@ void machine_destroy(Machine *m) {
     hle_destroy(m);
     if (m->synth) { synth_silence(m->synth, m->time_us); synth_close(m->synth); m->synth = NULL; }
     free(m->sb_ring);
+    free(m->disp); free(m->disp_work);
     if (m->hires) GAME.view->destroy(m->hires);
     free(m->vram);
     free(m->mem);
