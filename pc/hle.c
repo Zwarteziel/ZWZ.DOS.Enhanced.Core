@@ -174,7 +174,7 @@ static int dos_canon(Machine *m, const char *in, int *drive, char *out, size_t n
 /* canonical path under a host folder -> host path; components are matched
  * without regard to case. *exists = the last component exists. -1 = a
  * folder on the way is missing (mk: make the missing folders). */
-static int host_path_in(const char *base, const char *canon, char *out, size_t outsz, int *exists, int mk) {
+static int dos_host_path_in(const char *base, const char *canon, char *out, size_t outsz, int *exists, int mk) {
     snprintf(out, outsz, "%s", base);
     if (exists) *exists = 1;
     const char *p = canon;
@@ -207,30 +207,30 @@ static int host_path_in(const char *base, const char *canon, char *out, size_t o
 /* Drive C: is the game folder, with an optional overlay folder on top (GOG
  * mounts its cloud_saves folder that way): files are looked up in the
  * overlay first, and everything written goes there. */
-static int host_path(Machine *m, const char *canon, char *out, size_t outsz, int *exists) {
+static int dos_host_path(Machine *m, const char *canon, char *out, size_t outsz, int *exists) {
     if (m->overlay[0]) {
         int ex = 0;
-        if (!host_path_in(m->overlay, canon, out, outsz, &ex, 0) && ex) { if (exists) *exists = 1; return 0; }
-        int r = host_path_in(m->gamedir, canon, out, outsz, exists, 0);
+        if (!dos_host_path_in(m->overlay, canon, out, outsz, &ex, 0) && ex) { if (exists) *exists = 1; return 0; }
+        int r = dos_host_path_in(m->gamedir, canon, out, outsz, exists, 0);
         if (r) {   /* a folder only in the overlay */
             char o[1400]; int ex2 = 0;
-            if (!host_path_in(m->overlay, canon, o, sizeof o, &ex2, 0)) { snprintf(out, outsz, "%s", o); if (exists) *exists = ex2; return 0; }
+            if (!dos_host_path_in(m->overlay, canon, o, sizeof o, &ex2, 0)) { snprintf(out, outsz, "%s", o); if (exists) *exists = ex2; return 0; }
         }
         return r;
     }
-    return host_path_in(m->gamedir, canon, out, outsz, exists, 0);
+    return dos_host_path_in(m->gamedir, canon, out, outsz, exists, 0);
 }
 /* where a file is written: in the overlay (its folders are made as needed) */
-static int host_path_w(Machine *m, const char *canon, char *out, size_t outsz, int *exists) {
-    if (!m->overlay[0]) return host_path_in(m->gamedir, canon, out, outsz, exists, 0);
-    return host_path_in(m->overlay, canon, out, outsz, exists, 1);
+static int dos_host_path_w(Machine *m, const char *canon, char *out, size_t outsz, int *exists) {
+    if (!m->overlay[0]) return dos_host_path_in(m->gamedir, canon, out, outsz, exists, 0);
+    return dos_host_path_in(m->overlay, canon, out, outsz, exists, 1);
 }
 static int in_overlay(Machine *m, const char *host) { return m->overlay[0] && !strncmp(host, m->overlay, strlen(m->overlay)); }
 
 int host_resolve(Machine *m, const char *dospath, char *out, size_t outsz, int *exists) {
     int drive; char canon[260];
     if (dos_canon(m, dospath, &drive, canon, sizeof canon) || drive != 2) return -1;
-    return host_path(m, canon, out, outsz, exists);
+    return dos_host_path(m, canon, out, outsz, exists);
 }
 
 static int copy_file(const char *from, const char *to) {
@@ -248,7 +248,7 @@ static int file_cow(Machine *m, DosFile *f) {
     if (!f->cow) return 0;
     int drive; char canon[260], from[1400], to[1400]; int ex;
     if (dos_canon(m, f->name, &drive, canon, sizeof canon)) return -1;
-    if (host_path_in(m->gamedir, canon, from, sizeof from, &ex, 0) || host_path_w(m, canon, to, sizeof to, &ex)) return -1;
+    if (dos_host_path_in(m->gamedir, canon, from, sizeof from, &ex, 0) || dos_host_path_w(m, canon, to, sizeof to, &ex)) return -1;
     long pos = ftell(f->f);
     if (copy_file(from, to)) return -1;
     FILE *n = fopen(to, "r+b");
@@ -295,7 +295,7 @@ static int file_open(Machine *m, const char *path, int mode, int create, int exc
         return h;
     }
     char host[1400]; int exists;
-    if (host_path(m, canon, host, sizeof host, &exists)) return -3;
+    if (dos_host_path(m, canon, host, sizeof host, &exists)) return -3;
     FILE *fp; int cow = 0;
     if (!create) {
         if (!exists) { machine_logf(m, 1, "open '%s' -> not found\n", path); return -2; }
@@ -307,7 +307,7 @@ static int file_open(Machine *m, const char *path, int mode, int create, int exc
         }
     } else {
         if (excl && exists) return -80;
-        if (host_path_w(m, canon, host, sizeof host, NULL)) return -3;
+        if (dos_host_path_w(m, canon, host, sizeof host, NULL)) return -3;
         fp = fopen(host, "w+b");
     }
     if (!fp) return create ? -5 : -2;
@@ -780,8 +780,8 @@ static int find_next(Machine *m) {
         return 18;
     }
     char host[1400], ohost[1400] = ""; int exists, oex = 0;
-    if (m->overlay[0] && (host_path_in(m->overlay, m->find_dir, ohost, sizeof ohost, &oex, 0) || !oex)) ohost[0] = 0;
-    if (host_path_in(m->gamedir, m->find_dir, host, sizeof host, &exists, 0) || !exists) {
+    if (m->overlay[0] && (dos_host_path_in(m->overlay, m->find_dir, ohost, sizeof ohost, &oex, 0) || !oex)) ohost[0] = 0;
+    if (dos_host_path_in(m->gamedir, m->find_dir, host, sizeof host, &exists, 0) || !exists) {
         if (!ohost[0]) return 3;
         snprintf(host, sizeof host, "%s", ohost); ohost[0] = 0;
     }
@@ -856,7 +856,7 @@ static uint8_t *read_whole(Machine *m, const char *path, long *size, char *full,
         return d;
     }
     char host[1400]; int exists;
-    if (host_path(m, canon, host, sizeof host, &exists) || !exists) { machine_logf(m, 0, "cannot open %s\n", host); return NULL; }
+    if (dos_host_path(m, canon, host, sizeof host, &exists) || !exists) { machine_logf(m, 0, "cannot open %s\n", host); return NULL; }
     FILE *f = fopen(host, "rb");
     if (!f) { machine_logf(m, 0, "cannot open %s\n", host); return NULL; }
     fseek(f, 0, SEEK_END); *size = ftell(f); fseek(f, 0, SEEK_SET);
@@ -1192,12 +1192,12 @@ static void int21(Machine *m) {
         }
         char host[1400]; int exists;
         if (ah == 0x39) {
-            if (host_path(m, canon, host, sizeof host, &exists) == 0 && exists) { dos_error(m, 5); break; }
-            if (host_path_w(m, canon, host, sizeof host, &exists)) { dos_error(m, 3); break; }
+            if (dos_host_path(m, canon, host, sizeof host, &exists) == 0 && exists) { dos_error(m, 5); break; }
+            if (dos_host_path_w(m, canon, host, sizeof host, &exists)) { dos_error(m, 3); break; }
             if (mkdir_host(host)) dos_error(m, 5);
             break;
         }
-        if (host_path(m, canon, host, sizeof host, &exists)) { dos_error(m, 3); break; }
+        if (dos_host_path(m, canon, host, sizeof host, &exists)) { dos_error(m, 3); break; }
         if (ah == 0x3A) { dos_error(m, 5); break; }
         struct stat st;
         if (canon[0] && (!exists || stat(host, &st) || !S_ISDIR(st.st_mode))) { dos_error(m, 3); break; }
@@ -1288,7 +1288,7 @@ static void int21(Machine *m) {
         int drive; char canon[260], host[1400]; int exists;
         if (dos_canon(m, path, &drive, canon, sizeof canon)) { dos_error(m, 3); break; }
         if (drive == m->cd_drive) { dos_error(m, 5); break; }
-        if (host_path(m, canon, host, sizeof host, &exists) || !exists) { dos_error(m, 2); break; }
+        if (dos_host_path(m, canon, host, sizeof host, &exists) || !exists) { dos_error(m, 2); break; }
         if (remove(host)) dos_error(m, 5);
         break;
     }
@@ -1324,7 +1324,7 @@ static void int21(Machine *m) {
             break;
         }
         char host[1400]; int exists;
-        if (host_path(m, canon, host, sizeof host, &exists) || !exists) { dos_error(m, 2); break; }
+        if (dos_host_path(m, canon, host, sizeof host, &exists) || !exists) { dos_error(m, 2); break; }
         if (AL == 0) { struct stat st; stat(host, &st); R(CX) = S_ISDIR(st.st_mode) ? 0x10 : 0x20; }
         break;
     }
@@ -1372,7 +1372,7 @@ static void int21(Machine *m) {
         if (f->f) {
             int drive; char canon[260], host[1400]; int exists;
             dos_canon(m, f->name, &drive, canon, sizeof canon);
-            host_path(m, canon, host, sizeof host, &exists);
+            dos_host_path(m, canon, host, sizeof host, &exists);
             n->f = f->cow ? NULL : fopen(host, "r+b");
             if (!n->f) n->f = fopen(host, "rb");
             if (!n->f) { memset(n, 0, sizeof *n); dos_error(m, 4); break; }
@@ -1438,8 +1438,8 @@ static void int21(Machine *m) {
         read_asciiz(m, c->s[DS], R(DX), path, sizeof path);
         read_asciiz(m, c->s[ES], R(DI), p2, sizeof p2);
         if (dos_canon(m, path, &d1, c1, sizeof c1) || dos_canon(m, p2, &d2, c2, sizeof c2) || d1 != 2 || d2 != 2) { dos_error(m, 5); break; }
-        if (host_path(m, c1, h1, sizeof h1, &ex) || !ex) { dos_error(m, 2); break; }
-        if (host_path_w(m, c2, h2, sizeof h2, &ex)) { dos_error(m, 3); break; }
+        if (dos_host_path(m, c1, h1, sizeof h1, &ex) || !ex) { dos_error(m, 2); break; }
+        if (dos_host_path_w(m, c2, h2, sizeof h2, &ex)) { dos_error(m, 3); break; }
         if (m->overlay[0] && !in_overlay(m, h1)) { if (copy_file(h1, h2)) dos_error(m, 5); }
         else if (rename(h1, h2)) dos_error(m, 5);
         break;
