@@ -206,6 +206,12 @@ typedef struct GameInfo {
     int env_paras;
     const char *blaster;
     void (*mouse_cb_regs)(struct Machine *m);
+    /* sound of the game's own, mixed in step with the emulation: audio_mix
+     * adds n stereo frames to mix (once per block, after the MIDI synth);
+     * audio_frame adds to (or changes) each output frame before it is
+     * clipped. NULL = none. */
+    void (*audio_mix)(struct Machine *m, int32_t *mix, int n);
+    void (*audio_frame)(struct Machine *m, int *l, int *r);
     void (*speaker_to_opl)(struct Machine *m, int pit);
     const GameView *view;               /* NULL: no high-resolution 3D view */
     /* a sound source of the game's own (music, effects) on a stream of its

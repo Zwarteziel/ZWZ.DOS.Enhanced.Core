@@ -7,6 +7,7 @@
 #include "cpu.h"
 #include "../third_party/opl3.h"
 #include "iso9660.h"
+#include "../sound/midi.h"
 
 #define MAX_FILES 40
 #define MAX_PROCS 8            /* programs started with EXEC, nested */
@@ -141,9 +142,10 @@ typedef struct Machine {
     double joy_cal_t; uint64_t joy_cal_trig;
     float joy_cal_x, joy_cal_y; int joy_cal_btn;
 
-    /* OPL2 */
+    /* OPL2 (OPL3 with its second register bank at 38Ah/38Bh: machine_enable_opl3) */
     opl3_chip opl;
     uint8_t opl_index;
+    int opl3_on; uint8_t opl_index2;
     uint8_t opl_timer1, opl_timer2, opl_ctrl;
     double opl_t1_start, opl_t2_start;
     int16_t audio_ring[AUDIO_RING * 2];
@@ -152,6 +154,28 @@ typedef struct Machine {
     double audio_gen_pos;    /* samples generated (fractional bookkeeping) */
     double tick_next;        /* audio_gen_pos of the next GameInfo.audio_tick */
     int in_tick;             /* inside audio_tick: OPL writes need no sync */
+    /* MPU-401 at 330h (machine_enable_mpu): UART mode, and the "want to
+     * send data" of intelligent mode that some AIL drivers use. The MIDI
+     * goes to synth (machine_set_synth), rendered in step with the
+     * emulation, at music_volume percent. */
+    int mpu_on, mpu_uart, mpu_wsd, mpu_param;
+    uint8_t mpu_out[16]; int mpu_out_n;
+    uint8_t midi_msg[520]; int midi_len, midi_need, midi_sysex; uint8_t midi_status;
+    uint64_t midi_count;
+    Synth *synth;
+    int music_volume;
+    /* the DMA controller (channels 0-3) and a Sound Blaster Pro (DSP 3.02,
+     * 8-bit DMA) at sb_base (machine_enable_sb) */
+    uint16_t dma_addr[4], dma_count[4], dma_base_addr[4], dma_base_count[4];
+    uint8_t dma_page[4], dma_mode[4], dma_mask, dma_ff;
+    int sb_on; uint16_t sb_base; int sb_irq, sb_dma;
+    int sb_reset_state, sb_speaker, sb_dma_on, sb_paused, sb_autoinit, sb_stereo, sb_irq_pending;
+    uint8_t sb_cmd, sb_args[4], sb_nargs, sb_need, sb_tc, sb_test;
+    uint8_t sb_out[64]; int sb_out_r, sb_out_n;
+    uint32_t sb_block, sb_left;
+    uint8_t sb_mixer[256], sb_mixer_idx;
+    double sb_rate, sb_t;
+    int16_t *sb_ring; uint32_t sb_wpos, sb_rpos_i; double sb_rpos_f;
     /* PC speaker */
     int spk_on;
     /* Tandy/PCjr sound chip (SN76496 at port C0h), sounded in speaker mode 2 */
@@ -246,6 +270,14 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args);
 int machine_mount_cd(Machine *m, const char *image, int drive);
 void machine_set_overlay(Machine *m, const char *dir);
 void machine_enable_ems(Machine *m);
+/* sound hardware, also for GAME.dos_setup: the OPL3's second bank, an
+ * MPU-401 at 330h, a Sound Blaster Pro (e.g. 0x220, IRQ 7, DMA 1) */
+void machine_enable_opl3(Machine *m);
+void machine_enable_mpu(Machine *m);
+void machine_enable_sb(Machine *m, int base, int irq, int dma);
+/* where the MIDI of the MPU-401 goes (NULL = nowhere); the machine closes
+ * it when replaced or destroyed */
+void machine_set_synth(Machine *m, Synth *s);
 /* The time of day the DOS program sees, in seconds since 1970: the emulator's
  * clock, started at the real time when the machine was created (or at
  * LWAC_CLOCK, for repeatable tests). It runs at the emulated speed, so
