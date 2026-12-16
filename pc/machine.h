@@ -126,6 +126,10 @@ typedef struct Machine {
     int mouse_press_x[3], mouse_press_y[3], mouse_rel_x[3], mouse_rel_y[3];
     int mouse_mickey_x, mouse_mickey_y;
     double mouse_last_poll_us;   /* when the game last asked for the mouse */
+    /* GameInfo.mouse_screen: the motion counters follow the position on the
+     * 320x200 screen (mouse_gx/gy, mouse_gfx/gfy as fractions of pixels) */
+    int mouse_screen, mouse_gx, mouse_gy, mouse_gmax_x, mouse_gmax_y, mouse_resync;
+    double mouse_gfx, mouse_gfy;
 
     /* joystick (axes in -1..1) */
     float joy_axis[4];
@@ -307,6 +311,7 @@ void machine_joystick(Machine *m, float x, float y, float x2, float y2, int butt
 
 /* render current display into 640x400 or 320x200 RGBA; returns 1 if valid */
 int machine_render(Machine *m, uint32_t *rgba, int *w, int *h);
+extern int machine_raw_render;   /* tests: the memory as it is now, not the monitor's picture (GAME.scan_display) */
 /* pull audio frames (stereo s16); returns frames written */
 int machine_audio_pull(Machine *m, int16_t *out, int frames);
 /* 0 = PC speaker as on the original PC; 1 = the tones the game sends to the

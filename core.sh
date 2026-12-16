@@ -8,7 +8,7 @@
 # The processor: CORE_CPU=386 (set before sourcing) for the 80386 interpreter;
 # otherwise the 8086/286 one (GameInfo.cpu_model: CPU_286 or CPU_8086).
 C=${C:-core}
-CORE_INC="-I$C -I$C/host -I$C/pc"
+CORE_INC="-I$C -I$C/host -I$C/pc -I$C/sound"
 if [ "${CORE_CPU:-}" = "386" ]; then
   CORE_INC="$CORE_INC -DCORE_CPU386"; CORE_CPU_SRC="$C/pc/cpu386.c"
 else

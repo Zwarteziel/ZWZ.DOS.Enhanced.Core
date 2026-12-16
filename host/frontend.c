@@ -770,6 +770,13 @@ void host_toggle_monitor(void) {
     a->shader_name = NULL;
     set_status(a, a->cfg.monitor ? "EGA monitor (saved)" : "VGA monitor (saved)");
 }
+void host_warp_pointer(double fx, double fy) {
+    App *a = the_app;
+    if (!a || !GAME.mouse_absolute || a->dst.w <= 0 || !(SDL_GetWindowFlags(a->win) & SDL_WINDOW_MOUSE_FOCUS)) return;
+    float d = SDL_GetWindowPixelDensity(a->win);
+    if (d <= 0) d = 1;
+    SDL_WarpMouseInWindow(a->win, (float)((a->dst.x + fx * a->dst.w) / d), (float)((a->dst.y + fy * a->dst.h) / d));
+}
 void host_path(const char *name, char *out, size_t n) { snprintf(out, n, "%s%s", the_app ? the_app->base : "", name); }
 void host_ini_set_file(const char *name, const char *section, const char *key, const char *value) {
     char p[1300]; host_path(name, p, sizeof p);
@@ -1584,6 +1591,35 @@ static int handle_arrow(App *a, SDL_Scancode sc, int down) {
     return 0;
 }
 
+/* a folder with the game's first program (GAME.exe), its name in any case */
+static int has_game(const char *dir) {
+    int n = 0, found = 0;
+    char **list = SDL_GlobDirectory(dir, NULL, SDL_GLOB_CASEINSENSITIVE, &n);
+    for (int i = 0; list && i < n && !found; i++)
+        for (int k = 0; k < 4 && GAME.exe[k] && !found; k++) if (!SDL_strcasecmp(list[i], GAME.exe[k])) found = 1;
+    SDL_free(list);
+    return found;
+}
+/* the game folder at or below root (at most "depth" levels down), shallow
+ * folders first: lets the program sit in the top folder of a GOG or Steam
+ * installation */
+static int find_game_below(const char *root, int depth, char *out, size_t outsz) {
+    if (has_game(root)) { snprintf(out, outsz, "%s", root); return 1; }
+    if (depth <= 0) return 0;
+    int n = 0, found = 0;
+    char **list = SDL_GlobDirectory(root, NULL, 0, &n);
+    for (int pass = 1; pass <= depth && !found; pass++)
+        for (int i = 0; list && i < n && !found; i++) {
+            char sub[1400]; SDL_PathInfo info;
+            if (list[i][0] == '.' || list[i][0] == '_') continue;
+            snprintf(sub, sizeof sub, "%s/%s", root, list[i]);
+            if (!SDL_GetPathInfo(sub, &info) || info.type != SDL_PATHTYPE_DIRECTORY) continue;
+            found = find_game_below(sub, pass - 1, out, outsz);
+        }
+    SDL_free(list);
+    return found;
+}
+
 static void build_args(App *a, char *out, size_t n, int have_pad) {
     int joy = a->cfg.joystick < 0 ? (have_pad || a->cfg.kb_flight) : a->cfg.joystick;
     a->game_joy = joy;
@@ -1636,7 +1672,22 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--gamedir") && i + 1 < argc) snprintf(a->cfg.gamedir, sizeof a->cfg.gamedir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--mips") && i + 1 < argc) a->cfg.mips = atof(argv[++i]);
     }
-    if (!a->cfg.gamedir[0]) snprintf(a->cfg.gamedir, sizeof a->cfg.gamedir, "%s", a->base);
+    if (!a->cfg.gamedir[0]) {   /* the folder of this program, one of the three above it, or a
+                                 * folder up to four levels below it (GOG / Steam top folder) */
+        static const char *up[] = {"", "..", "../..", "../../.."};
+        int ok = 0;
+        snprintf(a->cfg.gamedir, sizeof a->cfg.gamedir, "%s", a->base);
+        for (size_t k = 0; k < sizeof up / sizeof up[0] && !ok; k++) {
+            char d[1300]; snprintf(d, sizeof d, "%s%s", a->base, up[k]);
+            if (has_game(d)) { snprintf(a->cfg.gamedir, sizeof a->cfg.gamedir, "%s", d); ok = 1; }
+        }
+        if (!ok) {
+            char b[1300], t[1300]; snprintf(b, sizeof b, "%s", a->base);
+            size_t bl = strlen(b);
+            while (bl > 1 && (b[bl - 1] == '/' || b[bl - 1] == '\\')) b[--bl] = 0;
+            if (find_game_below(b, 4, t, sizeof t)) snprintf(a->cfg.gamedir, sizeof a->cfg.gamedir, "%s", t);
+        }
+    }
     size_t gl = strlen(a->cfg.gamedir);
     while (gl > 1 && (a->cfg.gamedir[gl - 1] == '/' || a->cfg.gamedir[gl - 1] == '\\')) a->cfg.gamedir[--gl] = 0;
 

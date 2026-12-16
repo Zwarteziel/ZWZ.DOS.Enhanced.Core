@@ -53,6 +53,8 @@ For the DOS set-up a profile has `dos_setup`, which runs before the game's progr
 
 Sound hardware is switched on in `dos_setup` too: `machine_enable_opl3`, `machine_enable_mpu`, `machine_enable_sb` (port, IRQ, DMA), and `machine_set_synth` says where the MIDI goes (a synthesizer from `sound/midi.h`, or `oplmus_open_synth`). A game's own sound is mixed in with `audio_mix` (a block of frames, e.g. music of another version) and `audio_frame` (each frame, e.g. samples).
 
+The profile also sees what the game does: `program_loaded` (each program as it is loaded, with its load segment, to put address hooks into it), `file_event` (files opened, read, written and closed: `FILE_CLOSED` gives the bytes read and written in all, e.g. to keep a file beside a savegame), `midi_filter` (each MIDI message, which it may change or leave out) and `tick` (in the run loop, before each slice). `key_filter` and `buttons_filter` see the keys and mouse buttons before the game does (for screens of the profile's own, such as a journal). `mouse_screen` makes the mouse's motion counters follow the 320x200 screen (BloodNet's and Shadow Sorcerer's mouse code), `io_read_us` / `io_write_us` give I/O the time it takes on the ISA bus (sound drivers that wait for the AdLib by reading its status port need it), and `scan_display` shows the picture as a monitor does: the page shown is taken at the vertical retrace and the lines are read as the beam passes them (`display_band` after each band, `render_over` to draw panels over the finished picture).
+
 The rule: a game never changes anything in `core/`. When a game needs something the core does not offer, the core gets a new hook, for all games.
 
 ## Building a game

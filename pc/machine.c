@@ -381,9 +381,15 @@ static uint8_t sb_read(Machine *m, int reg) {
 }
 
 /* ------------------------------------------------------------------ MPU-401 */
-static void midi_send(Machine *m, const uint8_t *msg, int len) {
+static void midi_send(Machine *m, const uint8_t *msg_in, int len) {
     m->midi_count++;
-    if (GAME.midi_filter && !GAME.midi_filter(m, msg, len)) return;
+    uint8_t buf[520];
+    const uint8_t *msg = msg_in;
+    if (GAME.midi_filter) {   /* the filter may change the message: on a copy */
+        if (len > (int)sizeof buf) return;
+        memcpy(buf, msg_in, (size_t)len); msg = buf;
+        if (!GAME.midi_filter(m, buf, len)) return;
+    }
     if (!m->synth) return;
     opl_sync(m);   /* emulated synths: render up to now, so the message plays now */
     synth_msg(m->synth, msg, len, now_us(m));
@@ -750,6 +756,7 @@ static int joy_cal_active(const Machine *m) {
 
 static uint8_t port_in(void *h, uint16_t port) {
     Machine *m = h;
+    if (GAME.io_read_us > 0) io_delay(m, GAME.io_read_us);   /* the ISA bus */
     if (m->sb_on) {
         if (port <= 0x0F || (port >= 0x80 && port <= 0x8F)) return dma_in(m, port);
         if (port >= m->sb_base && port < m->sb_base + 0x10) {
@@ -836,6 +843,7 @@ static void joy_menu_tap(Machine *m) {
 
 static void port_out(void *h, uint16_t port, uint8_t v) {
     Machine *m = h;
+    if (GAME.io_write_us > 0) io_delay(m, GAME.io_write_us);   /* the ISA bus */
     if (m->sb_on) {
         if (port <= 0x0F || (port >= 0x80 && port <= 0x8F)) { opl_sync(m); dma_out(m, port, v); return; }
         if (port >= m->sb_base && port < m->sb_base + 0x10) {
@@ -890,6 +898,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
 static void kbq_put(Machine *m, int scancode, int ext, int down);
 
 void machine_key(Machine *m, int scancode, int ext, int down) {
+    if (GAME.key_filter && GAME.key_filter(m, scancode, ext, down)) return;
     int code = scancode | (ext ? 0x100 : 0);
     int once = 0;
     for (int i = 0; i < 4; i++) if (m->key_once[i] && m->key_once[i] == code) once = 1;
@@ -937,7 +946,31 @@ static void mouse_clip(Machine *m) {
     if (m->mouse_y < -30000) m->mouse_y = -30000;
     if (m->mouse_y > 30000) m->mouse_y = 30000;
 }
+/* GameInfo.mouse_screen: the position on the 320x200 screen, the driver's
+ * position within its range */
+static void mouse_clamp(Machine *m) {
+    if (m->mouse_x < m->mouse_minx) m->mouse_x = m->mouse_minx;
+    if (m->mouse_x > m->mouse_maxx) m->mouse_x = m->mouse_maxx;
+    if (m->mouse_y < m->mouse_miny) m->mouse_y = m->mouse_miny;
+    if (m->mouse_y > m->mouse_maxy) m->mouse_y = m->mouse_maxy;
+}
+static void mickeys_to(Machine *m, int gx, int gy) {
+    if (gx > m->mouse_gmax_x) gx = m->mouse_gmax_x;
+    if (gy > m->mouse_gmax_y) gy = m->mouse_gmax_y;
+    m->mouse_mickey_x += gx - m->mouse_gx; m->mouse_mickey_y += gy - m->mouse_gy;
+    m->mouse_gx = gx; m->mouse_gy = gy;
+}
 void machine_mouse_move(Machine *m, int dx, int dy) {
+    if (m->mouse_screen) {
+        m->mouse_x += dx; m->mouse_y += dy;
+        mouse_clamp(m);
+        m->mouse_gfx += dx / 2.0; m->mouse_gfy += dy;
+        if (m->mouse_gfx < 0) m->mouse_gfx = 0; if (m->mouse_gfx > 319) m->mouse_gfx = 319;
+        if (m->mouse_gfy < 0) m->mouse_gfy = 0; if (m->mouse_gfy > 199) m->mouse_gfy = 199;
+        mickeys_to(m, (int)m->mouse_gfx, (int)m->mouse_gfy);
+        if (dx || dy) mouse_event(m, 1);
+        return;
+    }
     m->mouse_x += dx; m->mouse_y += dy;
     m->mouse_mickey_x += dx * 2; m->mouse_mickey_y += dy * 2;
     mouse_clip(m);
@@ -946,6 +979,16 @@ void machine_mouse_move(Machine *m, int dx, int dy) {
 void machine_mouse_abs(Machine *m, double fx, double fy) {
     int nx = m->mouse_minx + (int)(fx * (m->mouse_maxx - m->mouse_minx + 1));
     int ny = m->mouse_miny + (int)(fy * (m->mouse_maxy - m->mouse_miny + 1));
+    if (m->mouse_screen) {
+        int moved = nx != m->mouse_x || ny != m->mouse_y;
+        m->mouse_x = nx; m->mouse_y = ny;
+        mouse_clamp(m);
+        m->mouse_gfx = fx * 320; m->mouse_gfy = fy * 200;
+        int ogx = m->mouse_gx, ogy = m->mouse_gy;
+        mickeys_to(m, (int)m->mouse_gfx, (int)m->mouse_gfy);
+        if (moved || ogx != m->mouse_gx || ogy != m->mouse_gy) mouse_event(m, 1);
+        return;
+    }
     m->mouse_mickey_x += (nx - m->mouse_x) * 2; m->mouse_mickey_y += (ny - m->mouse_y) * 2;
     int moved = nx != m->mouse_x || ny != m->mouse_y;
     m->mouse_x = nx; m->mouse_y = ny;
@@ -969,6 +1012,7 @@ int machine_mouse_visible(Machine *m) {
     return m->mouse_shown_btn;
 }
 void machine_mouse_buttons(Machine *m, int buttons) {
+    if (GAME.buttons_filter) buttons = GAME.buttons_filter(m, buttons);
     for (int b = 0; b < 3; b++) {
         int bit = 1 << b;
         if ((buttons & bit) && !(m->mouse_phys & bit)) { m->mouse_shown_btn |= bit; m->mouse_seen[b] = 0; }
@@ -1000,8 +1044,9 @@ static const uint8_t font8x8[256][8] = {
 };
 
 /* The picture from video memory: lines y0..y1-1 (all: 0, 9999) from the
- * start address start_in (-1 = the CRTC's current one); with y0 > 0 only
- * the planar modes draw anything (the monitor's bands, below). */
+ * start address start_in (-1 = the CRTC's current one). Only the VGA and
+ * EGA graphics modes draw part of the picture (the monitor's bands, below);
+ * the others draw all of it, and nothing when y0 > 0. */
 static int render_lines(Machine *m, uint32_t *rgba, int *w, int *h, int y0, int y1, long start_in) {
     if (m->vmode == 0x13) {
         *w = 320; *h = 200;
@@ -1021,10 +1066,9 @@ static int render_lines(Machine *m, uint32_t *rgba, int *w, int *h, int y0, int 
                     rgba[y * 320 + x] = m->palette_rgba[m->vram[(x & 3) * 65536 + off] & m->dac_mask];
                 }
         }
-        if (y0 == 0 && m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
+        if (y0 == 0 && y1 >= *h && m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
         return 1;
     }
-    if (y0 > 0) { *w = 640; *h = 200; return 1; }
     if (m->vmode == 0x04 || m->vmode == 0x05) {
         /* CGA 320x200x4: two interleaved banks at B800:0000 / B800:2000 */
         static const uint8_t cgapal[16][3] = {
@@ -1067,10 +1111,10 @@ static int render_lines(Machine *m, uint32_t *rgba, int *w, int *h, int y0, int 
             GAME.palette(m, pal, rgba, W, H);
             for (int i = 0; i < W * H; i++) rgba[i] = pal[rgba[i] & 15];
         }
-        if (y0 == 0 && m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
+        if (y0 == 0 && y1 >= *h && m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
         return 1;
     }
-    if (y0 > 0) { *w = 640; *h = 200; return 1; }
+    if (y0 > 0) return 1;   /* the monitor's bands: the text modes are drawn whole by the first call */
     /* text mode 80x25 rendered with 8x8 font -> 640x200 */
     *w = 640; *h = 200;
     static const uint8_t ega[16][3] = {
@@ -1100,11 +1144,12 @@ static int render_lines(Machine *m, uint32_t *rgba, int *w, int *h, int y0, int 
  * real PC. From Shadow Sorcerer Enhanced. */
 #define DISP_BANDS 8
 static void display_band(Machine *m, int band) {
-    int w, h;
+    int w, h, bw, bh;
     if (!m->disp) { m->disp = calloc(640 * 480, 4); m->disp_work = calloc(640 * 480, 4); }
-    render_lines(m, m->disp_work, &w, &h, 0, 0, (long)m->disp_start);   /* the size only */
+    render_lines(m, m->disp_work, &w, &h, 0, 0, (long)m->disp_start);   /* the size (CGA and text: all of it) */
     int y0 = (band - 1) * h / DISP_BANDS, y1 = band * h / DISP_BANDS;
-    render_lines(m, m->disp_work, &w, &h, y0, y1, (long)m->disp_start);
+    if (y0 > 0) render_lines(m, m->disp_work, &bw, &bh, y0, y1, (long)m->disp_start);
+    else render_lines(m, m->disp_work, &bw, &bh, 0, y1, (long)m->disp_start);
     if (GAME.display_band) GAME.display_band(m, y0, y1, band, DISP_BANDS);
     if (band == DISP_BANDS) {
         memcpy(m->disp, m->disp_work, (size_t)w * (size_t)h * 4);
@@ -1234,6 +1279,7 @@ void machine_run(Machine *m, double us) {
      * from where it did: a CPU slice can run a little past its end, and
      * without this those overshoots added up (about 3% at 3 MIPS), so the
      * emulation ran ahead of real time. At most 50 ms is made up. */
+    if (GAME.paused && GAME.paused(m)) return;   /* a screen of the game profile's own is open */
     if (m->run_target_us < m->time_us - 50000.0) m->run_target_us = m->time_us - 50000.0;
     m->run_target_us += us;
     double end = m->run_target_us;
@@ -1244,6 +1290,7 @@ void machine_run(Machine *m, double us) {
     while (m->time_us < end && !m->exited) {
         service_startup_keys(m);
         service_events(m);
+        if (GAME.tick && GAME.tick(m)) break;
         if (m->pace_stall) { pace_wait(m, end); continue; }
         deliver_irq(m);
         double next = end;
@@ -1551,6 +1598,9 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     m->mouse_present = 1;
     m->mouse_maxx = 639; m->mouse_maxy = 199;
     m->mouse_x = 320; m->mouse_y = 100;
+    m->mouse_screen = GAME.mouse_screen;
+    m->mouse_gx = 160; m->mouse_gy = 100; m->mouse_gfx = 160; m->mouse_gfy = 100;
+    m->mouse_gmax_x = 319; m->mouse_gmax_y = 199;
     OPL3_Reset(&m->opl, 44100);
     sn_reset(m);
     hle_init(m);

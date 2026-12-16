@@ -560,7 +560,15 @@ static void int10(Machine *m) {
     case 0x01: break;
     case 0x02: wr8(m, 0x40, 0x50, DLr); wr8(m, 0x40, 0x51, DHr); break;
     case 0x03: setDL(c, rd8(m, 0x40, 0x50)); setDH(c, rd8(m, 0x40, 0x51)); CPU_W(c, CX) = 0x0607; break;
-    case 0x05: break;
+    case 0x05: {   /* select the display page: mode 0Dh has eight pages of 2000h bytes (Shadow Sorcerer) */
+        uint16_t size = m->vmode == 0x0D ? 0x2000 : m->vmode == 0x0E ? 0x4000 : m->vmode == 0x10 ? 0x8000 : m->vmode < 4 ? 0x1000 : 0;
+        if (AL < 8 && size) {
+            uint16_t st = (uint16_t)(AL * size / (m->vmode < 4 ? 2 : 1));
+            m->crtc[0x0C] = (uint8_t)(st >> 8); m->crtc[0x0D] = (uint8_t)st;
+            wr8(m, 0x40, 0x62, AL); wr16(m, 0x40, 0x4E, (uint16_t)(AL * size));
+        }
+        break;
+    }
     case 0x06: case 0x07: {
         if (m->vmode < 4) {
             int lines = AL, top = CHr, left = CLr, bot = DHr, right = DLr; uint8_t attr = BHr;
@@ -715,9 +723,18 @@ static void int33(Machine *m) {
     case 0x06: { int b = R(BX) & 3; R(AX) = (uint16_t)m->mouse_buttons; R(BX) = (uint16_t)m->mouse_rel_cnt[b]; R(CX) = (uint16_t)m->mouse_rel_x[b]; R(DX) = (uint16_t)m->mouse_rel_y[b]; m->mouse_rel_cnt[b] = 0; break; }
     case 0x07: m->mouse_minx = (int16_t)R(CX); m->mouse_maxx = (int16_t)R(DX); if (m->mouse_minx > m->mouse_maxx) { int t = m->mouse_minx; m->mouse_minx = m->mouse_maxx; m->mouse_maxx = t; } break;
     case 0x08: m->mouse_miny = (int16_t)R(CX); m->mouse_maxy = (int16_t)R(DX); if (m->mouse_miny > m->mouse_maxy) { int t = m->mouse_miny; m->mouse_miny = m->mouse_maxy; m->mouse_maxy = t; } break;
-    case 0x0B: R(CX) = (uint16_t)m->mouse_mickey_x; R(DX) = (uint16_t)m->mouse_mickey_y; m->mouse_mickey_x = m->mouse_mickey_y = 0; break;
+    case 0x0B:
+        R(CX) = (uint16_t)m->mouse_mickey_x; R(DX) = (uint16_t)m->mouse_mickey_y; m->mouse_mickey_x = m->mouse_mickey_y = 0;
+        if (m->mouse_screen && m->mouse_resync == 2) {   /* now from the corner to the position */
+            m->mouse_resync = 0;
+            m->mouse_mickey_x = m->mouse_gx; m->mouse_mickey_y = m->mouse_gy;
+            m->mouse_cb_cond |= 1; m->mouse_cb_pending = 1;
+        }
+        break;
     case 0x0C:   /* event handler: CX = mask, ES:DX = handler */
         m->mouse_cb_mask = R(CX); m->mouse_cb_seg = c->s[ES]; m->mouse_cb_off = R(DX);
+        /* mouse_screen: the game's pointer is first driven to the corner, then to the position */
+        if (m->mouse_screen && (R(CX) & 1)) { m->mouse_resync = 1; m->mouse_cb_cond |= 1; m->mouse_cb_pending = 1; }
         rom_w16(m, 0xF0000 + MOUSE_PTR, R(DX)); rom_w16(m, 0xF0000 + MOUSE_PTR + 2, c->s[ES]);
         machine_logf(m, 1, "mouse: event handler %04X:%04X mask %04X\n", c->s[ES], R(DX), R(CX));
         break;
@@ -744,6 +761,29 @@ static void mouse_cb_enter(Machine *m) {
     R(AX) = cond; R(BX) = (uint16_t)m->mouse_buttons;
     R(CX) = (uint16_t)m->mouse_x; R(DX) = (uint16_t)m->mouse_y;
     R(SI) = (uint16_t)m->mouse_mickey_x; R(DI) = (uint16_t)m->mouse_mickey_y;
+    if (m->mouse_screen) {
+        /* BloodNet's mouse code (the same in all its programs, and in Shadow
+         * Sorcerer) moves its own pointer by the mickeys and sometimes places
+         * it itself. When that code is recognised, the mickeys are the
+         * distance from the game's pointer to the Windows pointer, so the two
+         * always stay together. */
+        int16_t mx = (int16_t)m->mouse_mickey_x, my = (int16_t)m->mouse_mickey_y;
+        uint32_t h = ((uint32_t)m->mouse_cb_seg << 4) + m->mouse_cb_off;
+        const uint8_t *p = m->mem + h;
+        if (h + 0x30 < 0xA0000 && p[0x08] == 0xB8 && p[0x0B] == 0x8E && p[0x0C] == 0xD8 && p[0x24] == 0x9A) {
+            uint16_t ds = (uint16_t)(p[0x09] | (p[0x0A] << 8));
+            uint32_t t = ((uint32_t)(p[0x27] | (p[0x28] << 8)) << 4) + (uint32_t)(p[0x25] | (p[0x26] << 8));
+            const uint8_t *q = m->mem + t;
+            if (t + 8 < 0xA0000 && q[0] == 0x03 && q[1] == 0x06 && q[4] == 0x03 && q[5] == 0x16) {
+                uint16_t vy = (uint16_t)(q[2] | (q[3] << 8)), vx = (uint16_t)(q[6] | (q[7] << 8));
+                int16_t gy = (int16_t)rd16(m, ds, vy), gx = (int16_t)rd16(m, ds, vx);
+                mx = (int16_t)(m->mouse_gx - gx); my = (int16_t)(m->mouse_gy - gy);
+                m->mouse_resync = 0;
+            }
+        }
+        if (m->mouse_resync == 1) { mx = my = -2000; m->mouse_resync = 2; }
+        R(SI) = (uint16_t)mx; R(DI) = (uint16_t)my;
+    }
     if (GAME.mouse_cb_regs) GAME.mouse_cb_regs(m);
     machine_logf(m, 2, "mouse handler %04X:%04X cond %02X at %d,%d buttons %d\n", m->mouse_cb_seg, m->mouse_cb_off, cond, m->mouse_x, m->mouse_y, m->mouse_buttons);
 }
