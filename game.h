@@ -171,6 +171,10 @@ typedef struct GameInfo {
      * lightning); it may also recognise the screen from ci. NULL = none. */
     void (*palette)(struct Machine *m, uint32_t pal[16], const uint32_t *ci, int w, int h);
     const char *post_help;   /* ini comment for sky_bands= */
+    /* the profile draws ground dots (pc/dots.h) when Machine.ground_dots is
+     * on (ini ground_dots=1, an addition, off by default); the comment for
+     * that ini line, NULL = the game has none */
+    const char *dots_help;
     /* called when the game starts putting a finished frame on the screen
      * (the frame-present routine): to note state that belongs to that
      * frame, e.g. for post_render; NULL = none */
