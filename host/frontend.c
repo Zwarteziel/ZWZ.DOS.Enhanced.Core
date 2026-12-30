@@ -835,8 +835,8 @@ static void apply_rate(App *a) {
     double r = a->pace_n ? a->refresh / a->pace_n : a->cfg.frame_rate;
     if (r != a->pace_rate) { a->pace_rate = r; set_game_rate(a, r); }
     /* and every frame on the screen equally long, whatever the work it took */
-    machine_set_show_lock(a->m, a->refresh > 0 ? 1e6 / a->refresh : 0, GAME.fps_by_clock && lock ? a->pace_n : 0,
-                          a->cfg.hires && a->pace_n > 1);
+    machine_set_show_lock(a->m, a->refresh > 0 ? 1e6 / a->refresh : 0, (GAME.fps_by_clock ? lock : GAME.even_frames) ? a->pace_n : 0,
+                          GAME.fps_by_clock && a->cfg.hires && a->pace_n > 1);
 }
 /* A game that moves by the clock may use a faster CPU than the ini file says
  * when a busy sky asks for it: rather that than half the frames (on a monitor

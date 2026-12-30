@@ -90,6 +90,12 @@ typedef struct GameInfo {
      * (not only one within 12% of frame_rate), and Ctrl+F11/F12 keep
      * adjusting the CPU speed */
     int fps_by_clock;
+    /* 1 = also a game that runs per frame gets its frames on the screen at
+     * even refreshes (with frame_pacing=on): a frame that took a little longer
+     * than the others does not shift by a refresh. The frame rate stays the
+     * same; a frame may be shown up to one refresh later. Games with
+     * fps_by_clock always have this */
+    int even_frames;
     /* 1 = the game waits for the vertical retrace once per frame (as many
      * action games do): frame_rate then sets the emulated monitor's refresh
      * rate instead of holding the frame-present routine, and the CPU sleeps
