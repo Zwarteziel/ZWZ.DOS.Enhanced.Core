@@ -244,7 +244,7 @@ static const char *actions(void) {
 
 #define MAXI 200
 #define MAXT 13                                  /* tabs, then the pages */
-static struct { MenuItem i; char val[48], def[48], start[48]; int need, has_def; char note[24], note_of[48]; int noted; } it[MAXI];
+static struct Line { MenuItem i; char val[48], def[48], start[48]; int need, has_def; char note[24], note_of[48]; int noted; } it[MAXI];
 static int nit, has_now = GL | HIRES, tab, ntab, sel[MAXT], top[MAXT], pad_used;
 static const char *tabs[MAXT];
 static const char *const pages[] = {MENU_PAD, MENU_LAYER, MENU_STICK};
@@ -289,7 +289,7 @@ void menu_init(void (*set)(const char *, const char *, const char *)) {
         if (!there) add(g, ALL);
     }
     for (int i = 0; i < nit; i++) if (it[i].i.after) {   /* to its place, directly under another one */
-        typeof(it[0]) one = it[i];
+        struct Line one = it[i];
         int to = 0;
         while (to < nit && (strcmp(it[to].i.key, one.i.after) || strcmp(it[to].i.tab, one.i.tab))) to++;
         it[i].i.after = NULL;
