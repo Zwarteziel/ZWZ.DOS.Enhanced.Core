@@ -257,7 +257,7 @@ static void config_text(FILE *f, const Config *c) {
         "; they are always in the title bar\n"
         "show_fps=%d\n",
         c->fullscreen, c->width, c->height, shader_to_str(c->shader),
-        GAME.monitor_ega ? "shown with: a VGA monitor once it uses VGA colours" : GAME.ega_monitor ? "mostly played (ega)" : "mostly played (vga)",
+        GAME.monitor_auto ? GAME.monitor_auto : GAME.monitor_ega ? "shown with: a VGA monitor once it uses VGA colours" : GAME.ega_monitor ? "mostly played (ega)" : "mostly played (vga)",
         c->monitor < 0 ? "auto" : (c->monitor ? "ega" : "vga"), wp,
         c->renderer_sdl ? "sdl" : "opengl",
         c->scale_mode == 0 ? "nearest" : (c->scale_mode == 1 ? "linear" : "sharp"),

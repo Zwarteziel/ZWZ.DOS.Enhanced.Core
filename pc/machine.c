@@ -1744,6 +1744,7 @@ static void spk_key_off(Machine *m) {
 static void spk_to_opl(Machine *m, int pit) {
     if (m->spk_mode != 1 || m->audio_rate <= 0) return;
     if (GAME.speaker_to_opl) { GAME.speaker_to_opl(m, pit); return; }
+    if (GAME.speaker_voice && GAME.speaker_voice(m, pit)) { spk_key_off(m); m->spk_noise = 0; return; }
     if (!m->spk_opl_ready) {
         static const uint8_t regs[][2] = {
             {0x32, 0x21}, {0x72, 0xF0}, {0x92, 0x0F}, {0xF2, 0x00}, /* operator 1: sustain, mult 1 */
@@ -1794,6 +1795,7 @@ static void spk_to_opl(Machine *m, int pit) {
 void machine_set_speaker_mode(Machine *m, int mode) {
     opl_sync(m);
     if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, 0); m->spk_opl_on = 0; }
+    if (GAME.speaker_voice) GAME.speaker_voice(m, -1);
     m->spk_mode = mode;
     m->spk_noise = 0;
     spk_to_opl(m, 0);
@@ -1803,6 +1805,7 @@ void machine_set_audio_rate(Machine *m, int rate) {
     m->audio_rate = rate;
     m->spk_opl_ready = 0;
     OPL3_Reset(&m->opl, (uint32_t)rate);
+    if (GAME.speaker_voice) GAME.speaker_voice(m, -1);
     m->audio_gen_pos = m->time_us * rate / 1e6;
 }
 

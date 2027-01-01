@@ -154,6 +154,8 @@ typedef struct GameInfo {
     /* monitor=auto: 1 = EGA monitor, 0 = VGA monitor, asked for every frame
      * (e.g. VGA once the game has set VGA colours); NULL = ega_monitor */
     int (*monitor_ega)(struct Machine *m);
+    /* what monitor=auto does, for the ini file: "auto = as ..."; NULL = the core's words */
+    const char *monitor_auto;
     /* the characters of the DOS text screens: 16 = VGA (9 x 16, a picture of
      * 720 x 400), 14 = EGA (8 x 14, 640 x 350), 8 = CGA (8 x 8, 640 x 200);
      * 0 = those of the monitor the game is mostly played with */
@@ -308,6 +310,11 @@ typedef struct GameInfo {
      * for the chip (notes are not struck again). 0 = no time. */
     double io_read_us, io_write_us;
     void (*speaker_to_opl)(struct Machine *m, int pit);
+    /* as speaker_to_opl, but asked first: returns 1 when the game plays this
+     * sound itself (e.g. on another channel, next to the core's channel 9), 0
+     * to leave it to the core. pit = -1: be silent (the way of playing
+     * changes, the chip was reset). NULL = none. */
+    int (*speaker_voice)(struct Machine *m, int pit);
     const GameView *view;               /* NULL: no high-resolution 3D view */
     /* a sound source of the game's own (music, effects) on a stream of its
      * own, filled by SDL's audio thread as the sound card asks for more, so
