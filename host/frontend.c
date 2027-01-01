@@ -182,10 +182,11 @@ static void config_text(FILE *f, const Config *c) {
             GAME.sound_help ? GAME.sound_help : "; Sound: 1 (or adlib) = AdLib, speaker = PC speaker, 0 = off\n",
             GAME.sound_on_off ? (c->sound ? "on" : "off") : c->sound == 2 ? "sb" : c->sound == 3 ? "speaker" : (c->sound ? "adlib" : "off"), c->volume,
             c->key_rate, c->key_delay, GAME.args_example ? GAME.args_example : "", c->args);
-    } else fprintf(f,
-        "; Joystick: auto (on when a gamepad or joystick is connected at start, or\n"
-        "; with keyboard_flight=stick), on, off\n"
-        "joystick=%s\n"
+    } else {
+    char snd[1400];
+    if (GAME.sound_help) snprintf(snd, sizeof snd, "%ssound=%s\n", GAME.sound_help,
+        GAME.sound_auto && c->sound ? (c->sound == 4 ? "auto" : c->sound == 3 ? "original" : "adlib") : c->sound ? "on" : "off");
+    else snprintf(snd, sizeof snd,
         "; Music and sound: 1 (or adlib) = AdLib, speaker = PC speaker, 0 = off (as\n"
         "; the game offers). Where the game has a Sound Blaster option: sb.\n"
         "sound=%s\n"
@@ -193,7 +194,13 @@ static void config_text(FILE *f, const Config *c) {
         "; with a softer FM instrument on the AdLib (for games that only have\n"
         "; speaker sound, such as Battlehawks), tandy = the Tandy 1000 sound chip\n"
         "; (Battlehawks: switches on the game's own, never released Tandy sound)\n"
-        "speaker=%s\n"
+        "speaker=%s\n",
+        c->sound == 2 ? "sb" : c->sound == 3 ? "speaker" : (c->sound ? "1" : "0"), c->speaker == 2 ? "tandy" : (c->speaker ? "adlib" : "pc"));
+    fprintf(f,
+        "; Joystick: auto (on when a gamepad or joystick is connected at start, or\n"
+        "; with keyboard_flight=stick), on, off\n"
+        "joystick=%s\n"
+        "%s"
         "; Volume 0-100\n"
         "volume=%d\n"
         "; Flying with the arrow keys: stick = the arrows move a smooth virtual\n"
@@ -215,9 +222,10 @@ static void config_text(FILE *f, const Config *c) {
         "; Expert: pass your own command line to the game instead (e.g. %s)\n"
         "args=%s\n\n",
         c->joystick < 0 ? "auto" : (c->joystick ? "on" : "off"),
-        c->sound == 2 ? "sb" : c->sound == 3 ? "speaker" : (c->sound ? "1" : "0"), c->speaker == 2 ? "tandy" : (c->speaker ? "adlib" : "pc"), c->volume,
+        snd, c->volume,
         c->kb_flight ? "stick" : "classic", c->kb_ramp, c->kb_return,
         c->key_rate, c->key_delay, c->diag_keys, GAME.args_example ? GAME.args_example : "", c->args);
+    }
     char wp[16], ms[160] = "";
     if (c->white_point > 0) snprintf(wp, sizeof wp, "%d", c->white_point); else snprintf(wp, sizeof wp, "auto");
     if (!GAME.mouse_absolute)
@@ -397,7 +405,7 @@ static void config_set(Config *cfg, const char *section, const char *k, const ch
         else if (!strcmp(k, "mips")) { cfg->mips = atof(v); if (cfg->mips < 0.5) cfg->mips = 0.5; if (cfg->mips > 400) cfg->mips = 400; }
         else if (GAME.ini_read && GAME.ini_read(cfg, k, v)) { /* game-specific */ }
         else if (!strcmp(k, "joystick")) cfg->joystick = !strcmp(v, "on") || !strcmp(v, "1") ? 1 : (!strcmp(v, "off") || !strcmp(v, "0") ? 0 : -1);
-        else if (!strcmp(k, "sound")) cfg->sound = !SDL_strcasecmp(v, "sb") || !SDL_strcasecmp(v, "soundblaster") ? 2 : !SDL_strcasecmp(v, "adlib") ? 1 : !SDL_strcasecmp(v, "speaker") || !SDL_strcasecmp(v, "pc") || !SDL_strcasecmp(v, "pcspeaker") ? 3 : !SDL_strcasecmp(v, "off") ? 0 : !SDL_strcasecmp(v, "on") ? 1 : atoi(v);
+        else if (!strcmp(k, "sound")) cfg->sound = GAME.sound_auto && (!SDL_strcasecmp(v, "auto") || !SDL_strcasecmp(v, "on")) ? 4 : !SDL_strcasecmp(v, "original") ? 3 : !SDL_strcasecmp(v, "sb") || !SDL_strcasecmp(v, "soundblaster") ? 2 : !SDL_strcasecmp(v, "adlib") ? 1 : !SDL_strcasecmp(v, "speaker") || !SDL_strcasecmp(v, "pc") || !SDL_strcasecmp(v, "pcspeaker") ? 3 : !SDL_strcasecmp(v, "off") ? 0 : !SDL_strcasecmp(v, "on") ? 1 : atoi(v);
         else if (!strcmp(k, "volume")) cfg->volume = atoi(v);
         else if (!strcmp(k, "speaker")) cfg->speaker = !SDL_strcasecmp(v, "tandy") ? 2 : (!SDL_strcasecmp(v, "adlib") || !SDL_strcasecmp(v, "fm") ? 1 : 0);
         else if (!strcmp(k, "args")) snprintf(cfg->args, sizeof cfg->args, "%s", v);
@@ -1491,6 +1499,19 @@ static void pad_release_all(App *a) {
     a->mod_arrow = 0; a->layer_held = 0;
 }
 
+/* GameInfo.mouse_pixels: a stick moves the pointer by the clock, in pixels of
+ * the 320x200 picture, finer near the centre; last = when this stick was
+ * read before */
+static void stick_moves_pointer(App *a, float x, float y, double now_ms, double *last) {
+    double dt = *last > 0 ? (now_ms - *last) / 1000.0 : 0;
+    if (dt > 0.1) dt = 0.1;
+    *last = now_ms;
+    float mag = SDL_sqrtf(x * x + y * y);
+    if (mag <= 0) return;
+    float k = mag > 1 ? 1 : mag, sp = 240.0f * a->cfg.pointer_speed * (float)dt;
+    a->mouse_fx += x / mag * k * k * sp; a->mouse_fy += y / mag * k * k * sp;
+}
+
 static void poll_gamepad_action(App *a, double now_ms) {
     double dt = a->pad_last_ms > 0 ? (now_ms - a->pad_last_ms) / 1000.0 : 0;
     if (dt > 0.25) dt = 0.25;
@@ -1557,7 +1578,9 @@ static void poll_gamepad(App *a, double now_ms) {
     int menu = !machine_in_3d(a->m);
     if (pointer_menu(a)) {
         /* in menus the left stick drives the mouse pointer */
-        a->mouse_fx += x * 4.0f; a->mouse_fy += y * 3.0f;
+        static double last;
+        if (GAME.mouse_pixels) stick_moves_pointer(a, x, y, now_ms, &last);
+        else { a->mouse_fx += x * 4.0f; a->mouse_fy += y * 3.0f; }
         int dx = (int)a->mouse_fx, dy = (int)a->mouse_fy;
         a->mouse_fx -= dx; a->mouse_fy -= dy;
         if (dx || dy) machine_mouse_move(a->m, dx, dy);
@@ -1803,7 +1826,9 @@ static void poll_stick(App *a, double now_ms) {
     int menu = !machine_in_3d(a->m);
     float x = stk_axis(a, a->cfg.stk_ax_x), y = stk_axis(a, a->cfg.stk_ax_y);
     if (pointer_menu(a)) {
-        a->mouse_fx += x * 4.0f; a->mouse_fy += y * 3.0f;
+        static double last;
+        if (GAME.mouse_pixels) stick_moves_pointer(a, x, y, now_ms, &last);
+        else { a->mouse_fx += x * 4.0f; a->mouse_fy += y * 3.0f; }
         int dx = (int)a->mouse_fx, dy = (int)a->mouse_fy;
         a->mouse_fx -= dx; a->mouse_fy -= dy;
         if (dx || dy) machine_mouse_move(a->m, dx, dy);

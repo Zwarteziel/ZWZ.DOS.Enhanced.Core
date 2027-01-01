@@ -58,12 +58,16 @@ typedef struct GameInfo {
     const char *original;     /* "Their Finest Hour (1989)", for the ini file */
     int ega_monitor;          /* monitor=auto: 1 = EGA monitor, 0 = VGA monitor */
     const char *args_example; /* example for args= in the ini file */
-    /* PAD_ACTION games: the ini comment lines for sound= ("; " in front of
-     * each, "\n" after each); NULL = a short general one */
+    /* the ini comment lines for sound= ("; " in front of each, "\n" after
+     * each); NULL = a short general one. PAD_FLIGHT games with sound_help also
+     * get no speaker= line */
     const char *sound_help;
     /* PAD_ACTION games where sound= is only on or off: written as on/off
      * (else 1 is written as adlib) */
     int sound_on_off;
+    /* sound= is auto (Config.sound 4: the game decides), adlib (1), original
+     * (3: what the release itself has) or off; "on" reads as auto */
+    int sound_auto;
     /* ini comment lines for mips= and for frame_rate= (each "; ...\n");
      * NULL = the core's, written for the flight games */
     const char *mips_help, *fps_help;
@@ -304,6 +308,16 @@ typedef struct GameInfo {
      * gets the distance from its pointer to the Windows pointer. 0 = two
      * mickeys per pixel of the driver's 640-wide range. */
     int mouse_screen;
+    /* 1 = the mouse's motion counters go up by one per pixel of the 320x200
+     * picture, in both directions, and the gamepad and flight stick move the
+     * pointer by the clock (Config.pointer_speed): for games that move their
+     * own pointer, or steer, by the counters alone (Carrier Command). 0 = two
+     * mickeys per pixel of the driver's 640-wide range. */
+    int mouse_pixels;
+    /* 1 = the PC speaker also sounds when a program moves it itself, with
+     * bit 1 of port 61h while timer 2 is not connected (bit 0 clear), as games
+     * do that play samples on the speaker. 0 = only the timer's tones. */
+    int speaker_direct;
     /* the time an I/O read and write take on the ISA bus, in microseconds
      * (about 1 and 0.5 on a 386/486): games whose sound drivers wait for the
      * AdLib by reading its status port need it, or the waits are too short

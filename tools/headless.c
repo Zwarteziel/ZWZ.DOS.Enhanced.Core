@@ -54,7 +54,7 @@ static void apply_set(Config *c) {
         char *eq = strchr(kv, '='); if (!eq) continue;
         *eq = 0;
         const char *v = eq + 1;
-        if (!strcmp(kv, "sound")) c->sound = !strcmp(v, "speaker") || !strcmp(v, "pcspeaker") ? 3 : !strcmp(v, "sb") ? 2 : !strcmp(v, "off") || !strcmp(v, "0") ? 0 : 1;
+        if (!strcmp(kv, "sound")) c->sound = !strcmp(v, "auto") ? 4 : !strcmp(v, "original") || !strcmp(v, "speaker") || !strcmp(v, "pcspeaker") ? 3 : !strcmp(v, "sb") ? 2 : !strcmp(v, "off") || !strcmp(v, "0") ? 0 : 1;
         else GAME.ini_read(c, kv, v);
     }
 }
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
     char dargs[128] = "";
     if (argc <= 5 && GAME.build_args) {
         static Config c;
-        c.sound = 1; c.detail = 5; c.joystick = 1;
+        c.sound = GAME.sound_auto ? 4 : 1; c.detail = 5; c.joystick = 1;
         snprintf(c.gamedir, sizeof c.gamedir, "%s", argv[1]);
         if (GAME.defaults) GAME.defaults(&c);
         apply_set(&c);
@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
     if (GAME.default_mips > 0) m->ips = GAME.default_mips;
     if (argc <= 5 && GAME.startup_keys && !getenv("LWAC_NO_STARTUP_KEYS")) {
         static Config c;
-        c.sound = 1; c.detail = 5; c.joystick = 1;
+        c.sound = GAME.sound_auto ? 4 : 1; c.detail = 5; c.joystick = 1;
         if (GAME.defaults) GAME.defaults(&c);
         uint8_t codes[16] = {0};
         GAME.startup_keys(&c, 1, codes);
@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
     if (getenv("LWAC_FPS")) { if (GAME.frame_by_retrace) machine_set_retrace(m, atof(getenv("LWAC_FPS")), 1); else machine_set_frame_rate(m, atof(getenv("LWAC_FPS"))); }
     if (GAME.start) {
         static Config c;
-        c.sound = 1; c.detail = 5; c.joystick = 1; c.mips = m->ips; c.frame_rate = GAME.default_fps; c.volume = 100;
+        c.sound = GAME.sound_auto ? 4 : 1; c.detail = 5; c.joystick = 1; c.mips = m->ips; c.frame_rate = GAME.default_fps; c.volume = 100;
         if (GAME.defaults) GAME.defaults(&c);
         apply_set(&c);
         host_cfg = c;   /* what host_config() gives the game profile */

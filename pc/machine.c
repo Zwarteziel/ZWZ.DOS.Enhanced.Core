@@ -242,6 +242,9 @@ static void dma_out(Machine *m, uint16_t port, uint8_t v) {
     case 0x83: m->dma_page[1] = v; break;
     case 0x81: m->dma_page[2] = v; break;
     case 0x82: m->dma_page[3] = v; break;
+    case 0x8B: m->dma16_page[1] = v; break;
+    case 0x89: m->dma16_page[2] = v; break;
+    case 0x8A: m->dma16_page[3] = v; break;
     }
 }
 static uint8_t dma_in(Machine *m, uint16_t port) {
@@ -256,11 +259,64 @@ static uint8_t dma_in(Machine *m, uint16_t port) {
     return 0xFF;
 }
 
+/* the second controller: channels 4-7, words, registers at C0h-DEh (even) */
+static int dma16_read_word(Machine *m, int ch, uint16_t *out) {
+    if (m->dma16_mask & (1 << ch)) return 0;
+    uint32_t a = ((uint32_t)(m->dma16_page[ch] & 0xFE) << 16) | ((uint32_t)m->dma16_addr[ch] << 1);
+    *out = (uint16_t)(mem_rb(&m->cpu, a & 0xFFFFF) | mem_rb(&m->cpu, (a + 1) & 0xFFFFF) << 8);
+    if (m->dma16_mode[ch] & 0x20) m->dma16_addr[ch]--; else m->dma16_addr[ch]++;
+    if (m->dma16_count[ch]-- == 0) {
+        if (m->dma16_mode[ch] & 0x10) { m->dma16_addr[ch] = m->dma16_base_addr[ch]; m->dma16_count[ch] = m->dma16_base_count[ch]; }
+        else { m->dma16_mask |= (uint8_t)(1 << ch); m->dma16_count[ch] = 0xFFFF; }
+    }
+    return 1;
+}
+static void dma16_out(Machine *m, uint16_t port, uint8_t v) {
+    if (port < 0xD0) {
+        int ch = (port - 0xC0) >> 2;
+        uint16_t *reg = (port & 2) ? &m->dma16_count[ch] : &m->dma16_addr[ch];
+        uint16_t *base = (port & 2) ? &m->dma16_base_count[ch] : &m->dma16_base_addr[ch];
+        if (!m->dma16_ff) *reg = (uint16_t)((*reg & 0xFF00) | v);
+        else *reg = (uint16_t)((*reg & 0x00FF) | (v << 8));
+        *base = *reg;
+        m->dma16_ff ^= 1;
+        return;
+    }
+    switch (port) {
+    case 0xD4: if (v & 4) m->dma16_mask |= (uint8_t)(1 << (v & 3)); else m->dma16_mask &= (uint8_t)~(1 << (v & 3)); break;
+    case 0xD6: m->dma16_mode[v & 3] = v; break;
+    case 0xD8: m->dma16_ff = 0; break;
+    case 0xDA: m->dma16_ff = 0; m->dma16_mask = 0x0F; break;
+    case 0xDC: m->dma16_mask = 0; break;
+    case 0xDE: m->dma16_mask = v & 0x0F; break;
+    }
+}
+static uint8_t dma16_in(Machine *m, uint16_t port) {
+    if (port < 0xD0) {
+        int ch = (port - 0xC0) >> 2;
+        uint16_t reg = (port & 2) ? m->dma16_count[ch] : m->dma16_addr[ch];
+        uint8_t r = m->dma16_ff ? (uint8_t)(reg >> 8) : (uint8_t)reg;
+        m->dma16_ff ^= 1;
+        return r;
+    }
+    return port == 0xD0 ? 0 : 0xFF;
+}
+
 /* ------------------------------------------------------------------ Sound Blaster
- * A Sound Blaster Pro's DSP (3.02): 8-bit DMA playback, single and auto-init,
+ * A Sound Blaster Pro's DSP (3.02), or a Sound Blaster 16's (4.05, sb16): 8-bit DMA playback, single and auto-init,
  * direct output, silence, the mixer's stereo bit. From BloodNet Enhanced. */
 #define SB_RING 16384
+/* a card set up without a 16-bit channel plays 16-bit sound over the 8-bit one */
+static int sb_word(Machine *m, uint16_t *w) {
+    uint8_t lo, hi = 0;
+    if (m->sb_dma16 >= 4) return dma16_read_word(m, m->sb_dma16 & 3, w);
+    if (!dma_read_byte(m, m->sb_dma16, &lo)) return 0;
+    dma_read_byte(m, m->sb_dma16, &hi);
+    *w = (uint16_t)(lo | hi << 8);
+    return 1;
+}
 static double sb_period_us(Machine *m) {
+    if (m->sb_x) { m->sb_rate = m->sb_hz; return 1e6 / m->sb_hz / (m->sb_xst ? 2 : 1); }   /* one sample of one side */
     double rate = 1e6 / (256 - m->sb_tc);
     if (m->sb_stereo) rate /= 2;
     m->sb_rate = rate;
@@ -274,12 +330,22 @@ static void sb_sync(Machine *m) {
     while (m->sb_t + per <= now) {
         m->sb_t += per;
         uint8_t b = 0x80;
+        if (m->sb_x) {
+            uint16_t w = 0; int16_t smp = 0;
+            if (m->sb_x16) { if (sb_word(m, &w)) smp = (int16_t)(m->sb_xsigned ? w : w ^ 0x8000); }
+            else if (dma_read_byte(m, m->sb_dma, &b)) smp = (int16_t)((m->sb_xsigned ? b : b ^ 0x80) << 8);
+            int right = m->sb_xst && (m->sb_left & 1);   /* counts down from an even number: left first */
+            if (!m->sb_xst || !right) m->sb_ring[m->sb_wpos % SB_RING] = smp;
+            if (!m->sb_xst || right) { if (m->sb_ring_r) m->sb_ring_r[m->sb_wpos % SB_RING] = smp; m->sb_wpos++; }
+        } else {
         if (!dma_read_byte(m, m->sb_dma, &b)) { /* DMA masked: the DSP waits */ }
         int16_t smp = m->sb_speaker ? (int16_t)((b - 128) << 8) : 0;
+        if (m->sb_ring_r) m->sb_ring_r[m->sb_wpos % SB_RING] = smp;
         m->sb_ring[m->sb_wpos++ % SB_RING] = smp;
+        }
         if (m->sb_left) m->sb_left--;
         if (!m->sb_left) {
-            m->sb_irq_pending = 1;
+            if (m->sb_x && m->sb_x16) m->sb_irq16 = 1; else m->sb_irq_pending = 1;
             pic_raise(m, m->sb_irq);
             if (m->in_slice) m->cpu.stop = 1;
             machine_logf(m, 2, "SB block end (auto=%d)\n", m->sb_autoinit);
@@ -298,11 +364,35 @@ static void sb_start_dma(Machine *m, uint32_t len, int autoinit) {
     m->sb_t = now_us(m);
     m->sb_dma_on = 1; m->sb_paused = 0; m->sb_autoinit = autoinit;
     m->sb_left = len;
-    machine_logf(m, 1, "SB DMA %s %u bytes at %.0f Hz, DMA addr %02X%04X count %u\n", autoinit ? "auto" : "single", len,
+    if (m->sb_x) machine_logf(m, 1, "SB16 DMA %s %u samples at %.0f Hz, %d bit %s %s\n", autoinit ? "auto" : "single", len, m->sb_hz,
+                 m->sb_x16 ? 16 : 8, m->sb_xst ? "stereo" : "mono", m->sb_xsigned ? "signed" : "unsigned");
+    else machine_logf(m, 1, "SB DMA %s %u bytes at %.0f Hz, DMA addr %02X%04X count %u\n", autoinit ? "auto" : "single", len,
                  1e6 / (256 - m->sb_tc), m->dma_page[m->sb_dma], m->dma_addr[m->sb_dma], m->dma_count[m->sb_dma] + 1);
 }
 static void sb_command(Machine *m) {
     uint8_t *a = m->sb_args;
+    if (m->sb16) {
+        int hi = m->sb_cmd & 0xF0;
+        if ((hi == 0xB0 || hi == 0xC0) && !(m->sb_cmd & 1)) {
+            uint32_t len = (uint32_t)(a[1] | a[2] << 8) + 1;
+            sb_sync(m);
+            if (m->sb_cmd & 8) { machine_logf(m, 1, "SB16 recording not supported\n"); return; }
+            m->sb_x = 1; m->sb_x16 = hi == 0xB0; m->sb_xst = a[0] >> 5 & 1; m->sb_xsigned = a[0] >> 4 & 1;
+            if (m->sb_hz <= 0) m->sb_hz = 1e6 / (256 - m->sb_tc);
+            m->sb_block = len - 1;
+            sb_start_dma(m, len, m->sb_cmd >> 2 & 1);
+            return;
+        }
+        switch (m->sb_cmd) {
+        case 0x41: { unsigned r = (unsigned)(a[0] << 8) | a[1]; if (r) { sb_sync(m); m->sb_hz = r; } return; }
+        case 0x40: m->sb_hz = 0; break;
+        case 0xD5: sb_sync(m); m->sb_paused = 1; return;
+        case 0xD6: sb_sync(m); m->sb_paused = 0; m->sb_t = now_us(m); return;
+        case 0xD9: m->sb_autoinit = 0; return;
+        case 0xE1: sb_reply(m, 4); sb_reply(m, 5); return;
+        }
+        if ((m->sb_cmd >= 0x14 && m->sb_cmd <= 0x1F) || (m->sb_cmd >= 0x74 && m->sb_cmd <= 0x7F) || m->sb_cmd == 0x80 || m->sb_cmd == 0x90 || m->sb_cmd == 0x91) { sb_sync(m); m->sb_x = 0; }
+    }
     switch (m->sb_cmd) {
     case 0x10: m->sb_ring[m->sb_wpos++ % SB_RING] = (int16_t)((a[0] - 128) << 8); break;
     case 0x14: case 0x16: case 0x17: case 0x74: case 0x75: case 0x76: case 0x77: case 0x91:
@@ -331,7 +421,8 @@ static void sb_command(Machine *m) {
     default: machine_logf(m, 1, "SB DSP command %02X not handled\n", m->sb_cmd); break;
     }
 }
-static int sb_args_for(uint8_t cmd) {
+static int sb_args_for(const Machine *m, uint8_t cmd) {
+    if (m->sb16 && (cmd & 0xF0) >= 0xB0 && (cmd & 0xF0) <= 0xC0) return 3;
     switch (cmd) {
     case 0x10: case 0x40: case 0xE0: case 0xE4: case 0x38: return 1;
     case 0x14: case 0x16: case 0x17: case 0x74: case 0x75: case 0x76: case 0x77: case 0x41: case 0x42: case 0x48: case 0x80: case 0x91: return 2;
@@ -346,7 +437,7 @@ static void sb_write(Machine *m, int reg, uint8_t v) {
             m->sb_reset_state = 0;
             sb_sync(m);
             m->sb_dma_on = 0; m->sb_out_n = 0; m->sb_nargs = m->sb_need = 0; m->sb_cmd = 0;
-            m->sb_speaker = 0;
+            m->sb_speaker = 0; m->sb_irq16 = 0; m->sb_x = 0;
             sb_reply(m, 0xAA);
         }
         break;
@@ -355,7 +446,7 @@ static void sb_write(Machine *m, int reg, uint8_t v) {
             m->sb_args[m->sb_nargs++] = v;
             if (m->sb_nargs == m->sb_need) { m->sb_need = 0; sb_command(m); }
         } else {
-            m->sb_cmd = v; m->sb_nargs = 0; m->sb_need = (uint8_t)sb_args_for(v);
+            m->sb_cmd = v; m->sb_nargs = 0; m->sb_need = (uint8_t)sb_args_for(m, v);
             if (!m->sb_need) sb_command(m);
         }
         break;
@@ -374,7 +465,14 @@ static uint8_t sb_read(Machine *m, int reg) {
     case 0xE:
         if (m->sb_irq_pending) m->sb_irq_pending = 0;
         return m->sb_out_n ? 0xFF : 0x7F;
-    case 0x5: return m->sb_mixer[m->sb_mixer_idx];
+    case 0xF: m->sb_irq16 = 0; return 0xFF;      /* SB16: 16-bit interrupt taken */
+    case 0x5:
+        if (m->sb16) switch (m->sb_mixer_idx) {
+        case 0x80: return m->sb_irq == 2 ? 1 : m->sb_irq == 5 ? 2 : m->sb_irq == 7 ? 4 : 8;
+        case 0x81: return (uint8_t)(1 << m->sb_dma | 1 << m->sb_dma16);
+        case 0x82: return (uint8_t)((m->sb_irq_pending ? 1 : 0) | (m->sb_irq16 ? 2 : 0));
+        }
+        return m->sb_mixer[m->sb_mixer_idx];
     case 0x4: return m->sb_mixer_idx;
     }
     return 0xFF;
@@ -447,6 +545,11 @@ static uint8_t mpu_in(Machine *m, uint16_t port) {
 
 void machine_enable_opl3(Machine *m) { m->opl3_on = 1; }
 void machine_enable_mpu(Machine *m) { m->mpu_on = 1; if (!m->music_volume) m->music_volume = 100; }
+void machine_enable_sb16(Machine *m, int base, int irq, int dma, int dma16) {
+    machine_enable_sb(m, base, irq, dma);
+    if (!m->sb_ring_r) m->sb_ring_r = calloc(SB_RING, sizeof m->sb_ring_r[0]);
+    m->sb16 = m->sb_ring_r != NULL; m->sb_dma16 = dma16; m->dma16_mask = 0x0F;
+}
 void machine_enable_sb(Machine *m, int base, int irq, int dma) {
     if (!m->sb_ring) m->sb_ring = calloc(SB_RING, sizeof m->sb_ring[0]);
     m->sb_on = 1; m->sb_base = (uint16_t)base; m->sb_irq = irq; m->sb_dma = dma & 3;
@@ -456,6 +559,31 @@ void machine_set_synth(Machine *m, Synth *s) {
     if (m->synth && m->synth != s) { synth_silence(m->synth, m->time_us); synth_close(m->synth); }
     m->synth = s;
     if (!m->music_volume) m->music_volume = 100;
+}
+
+/* ------------------------------------------------------------------ speaker moved by the program */
+/* GameInfo.speaker_direct. The program sets the cone's position with bit 1 of
+ * port 61h, up to tens of thousands of times a second. Each sample is the
+ * average position over its length, one sample late, so that all moves in it
+ * are known. A slow high-pass filter takes away the resting position. */
+static void spk_move(Machine *m, int v) {
+    if (m->spk_ev_w - m->spk_ev_r >= 4096) m->spk_ev_r++;
+    m->spk_ev[m->spk_ev_w & 4095].t = now_us(m);
+    m->spk_ev[m->spk_ev_w & 4095].v = v;
+    m->spk_ev_w++;
+}
+static double spk_direct_sample(Machine *m) {
+    double len = 1e6 / m->audio_rate, end = (m->audio_gen_pos - 1.0) * len, start = end - len, sum = 0;
+    double t = start;
+    while (m->spk_ev_r != m->spk_ev_w && m->spk_ev[m->spk_ev_r & 4095].t < end) {
+        double e = m->spk_ev[m->spk_ev_r & 4095].t;
+        if (e > t) { sum += m->spk_dv * (e - t); t = e; }
+        m->spk_dv = m->spk_ev[m->spk_ev_r & 4095].v;
+        m->spk_ev_r++;
+    }
+    sum = (sum + m->spk_dv * (end - t)) / len * 6000.0;
+    m->spk_hp += (sum - m->spk_hp) * (1.0 - exp(-6.283185307 * 40.0 / m->audio_rate));
+    return sum - m->spk_hp;
 }
 
 /* ------------------------------------------------------------------ OPL and mixing */
@@ -511,18 +639,25 @@ static void opl_sync(Machine *m) {
             spk = (int)m->spk_lp;
         }
         if (m->spk_mode == 2) spk += sn_sample(m);
+        if (GAME.speaker_direct) spk += (int)(spk_direct_sample(m) * (m->spk_gain > 0 ? m->spk_gain : 1));
         int l = s[0] + spk, r = s[1] + spk;
         if (blocks) {
-            int sbv = 0;
+            int sbv = 0, sbr = 0;
             if (m->sb_on && m->sb_rpos_i != m->sb_wpos) {
                 int16_t s0 = m->sb_ring[m->sb_rpos_i % SB_RING];
                 int16_t s1 = (m->sb_rpos_i + 1 != m->sb_wpos) ? m->sb_ring[(m->sb_rpos_i + 1) % SB_RING] : s0;
-                sbv = (int)(s0 + (s1 - s0) * m->sb_rpos_f);
+                sbr = sbv = (int)(s0 + (s1 - s0) * m->sb_rpos_f);
+                if (m->sb_ring_r) {
+                    s0 = m->sb_ring_r[m->sb_rpos_i % SB_RING];
+                    s1 = (m->sb_rpos_i + 1 != m->sb_wpos) ? m->sb_ring_r[(m->sb_rpos_i + 1) % SB_RING] : s0;
+                    sbr = (int)(s0 + (s1 - s0) * m->sb_rpos_f);
+                }
                 m->sb_rpos_f += sb_step;
                 while (m->sb_rpos_f >= 1.0 && m->sb_rpos_i != m->sb_wpos) { m->sb_rpos_f -= 1.0; m->sb_rpos_i++; }
                 if (m->sb_wpos - m->sb_rpos_i > SB_RING / 2) m->sb_rpos_i = m->sb_wpos - 2048;   /* too far behind */
             }
-            l += sbv + syn[kb * 2]; r += sbv + syn[kb * 2 + 1];
+            if (m->sb_gain > 0) { sbv = (int)(sbv * m->sb_gain); sbr = (int)(sbr * m->sb_gain); }
+            l += sbv + syn[kb * 2]; r += sbr + syn[kb * 2 + 1];
             if (GAME.audio_frame) GAME.audio_frame(m, &l, &r);
         }
         if (l > 32767) l = 32767; if (l < -32768) l = -32768;
@@ -609,6 +744,7 @@ static uint8_t vga_rd(void *h, uint32_t a) {
     Machine *m = h;
     uint32_t off = a - 0xA0000;
     for (int p = 0; p < 4; p++) m->latch[p] = m->vram[p * 65536 + off];
+    if (m->mark) m->mark_latch = m->mark[off];
     if (m->gc[5] & 0x08) { /* read mode 1: color compare */
         uint8_t res = 0xFF;
         for (int p = 0; p < 4; p++) {
@@ -630,6 +766,14 @@ static void vga_wr(void *h, uint32_t a, uint8_t v) {
     uint8_t bm = m->gc[8];
     if (wmode == 0 || wmode == 3) v = (uint8_t)((v >> rot) | (v << (8 - rot)));
     if (wmode == 3) { bm &= v; }
+    if (m->mark) {
+        if (wmode == 1) m->mark[off] = m->mark_latch;
+        else {
+            uint32_t at = ((uint32_t)m->cpu.s[CS] << 4) + (uint16_t)m->cpu.ip;
+            int own = m->mark_own && ((at >= m->mark_lo[0] && at < m->mark_hi[0]) || (at >= m->mark_lo[1] && at < m->mark_hi[1]));
+            if (own) m->mark[off] &= (uint8_t)~bm; else m->mark[off] |= bm;
+        }
+    }
     for (int p = 0; p < 4; p++) {
         if (!(mask & (1 << p))) continue;
         uint8_t d;
@@ -758,6 +902,7 @@ static uint8_t port_in(void *h, uint16_t port) {
     if (GAME.io_read_us > 0) io_delay(m, GAME.io_read_us);   /* the ISA bus */
     if (m->sb_on) {
         if (port <= 0x0F || (port >= 0x80 && port <= 0x8F)) return dma_in(m, port);
+        if (m->sb16 && port >= 0xC0 && port <= 0xDF) return dma16_in(m, port);
         if (port >= m->sb_base && port < m->sb_base + 0x10) {
             int reg = port - m->sb_base;
             if (reg == 0 || reg == 2 || reg == 8) return opl_status(m);
@@ -767,7 +912,7 @@ static uint8_t port_in(void *h, uint16_t port) {
         }
     }
     switch (port) {
-    case 0x20: return m->pic_irr;
+    case 0x20: return m->pic_read_isr ? m->pic_isr : m->pic_irr;
     case 0x21: return m->pic_imr;
     case 0x40: case 0x41: case 0x42: return pit_read(m, port - 0x40);
     case 0x60: return m->kb_data;
@@ -845,6 +990,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
     if (GAME.io_write_us > 0) io_delay(m, GAME.io_write_us);   /* the ISA bus */
     if (m->sb_on) {
         if (port <= 0x0F || (port >= 0x80 && port <= 0x8F)) { opl_sync(m); dma_out(m, port, v); return; }
+        if (m->sb16 && port >= 0xC0 && port <= 0xDF) { opl_sync(m); dma16_out(m, port, v); return; }
         if (port >= m->sb_base && port < m->sb_base + 0x10) {
             int reg = port - m->sb_base;
             if (reg == 0 || reg == 8) { m->opl_index = v; return; }
@@ -861,6 +1007,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
     switch (port) {
     case 0x20:
         if (v & 0x10) { m->pic_icw_step = 1; m->pic_isr = 0; return; }
+        if ((v & 0x98) == 0x08) { if (v & 2) m->pic_read_isr = v & 1; return; }   /* OCW3: which register port 20h reads */
         if (v == 0x20) pic_eoi(m);
         else if ((v & 0xE0) == 0x60) { m->pic_isr &= (uint8_t)~(1 << (v & 7)); pic_update(m); }
         return;
@@ -870,6 +1017,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
     case 0x40: case 0x41: case 0x42: case 0x43: pit_write(m, port, v); return;
     case 0x61:
         opl_sync(m);
+        if (GAME.speaker_direct && ((v & 3) == 2) != ((m->port61 & 3) == 2)) spk_move(m, (v & 3) == 2);
         m->port61 = v;
         m->spk_on = (v & 3) == 3;
         spk_to_opl(m, 0);
@@ -971,7 +1119,8 @@ void machine_mouse_move(Machine *m, int dx, int dy) {
         return;
     }
     m->mouse_x += dx; m->mouse_y += dy;
-    m->mouse_mickey_x += dx * 2; m->mouse_mickey_y += dy * 2;
+    int mk = GAME.mouse_pixels ? 1 : 2;
+    m->mouse_mickey_x += dx * mk; m->mouse_mickey_y += dy * mk;
     mouse_clip(m);
     if (dx || dy) mouse_event(m, 1);
 }
@@ -1813,7 +1962,7 @@ void machine_destroy(Machine *m) {
     if (!m) return;
     hle_destroy(m);
     if (m->synth) { synth_silence(m->synth, m->time_us); synth_close(m->synth); m->synth = NULL; }
-    free(m->sb_ring);
+    free(m->sb_ring); free(m->sb_ring_r);
     free(m->disp); free(m->disp_work);
     if (m->hires) GAME.view->destroy(m->hires);
     free(m->vram);

@@ -1529,7 +1529,8 @@ static void int21(Machine *m) {
         }
         int rc = find_next(m);
         machine_logf(m, 1, "find%s '%s' in '%s' -> %d\n", ah == 0x4E ? "first" : "next", m->find_pattern, m->find_dir, rc);
-        if (rc) dos_error(m, (uint16_t)(ah == 0x4E ? (rc == 3 ? 3 : 2) : 18));
+        /* no match: 12h (no more files), as DOS itself, for the first as for the next */
+        if (rc) dos_error(m, (uint16_t)(ah == 0x4E && rc == 3 ? 3 : 18));
         break;
     }
     case 0x50: m->psp_seg = R(BX); break;

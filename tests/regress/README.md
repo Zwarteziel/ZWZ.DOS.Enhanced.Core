@@ -15,6 +15,7 @@ plays shows up here.
 | `shadowsorcerer` | Shadow Sorcerer | logo, title, opening text, journal, the map |
 | `bloodnet-disk` | BloodNet (disk) | logo, title, opening text, the bar, a conversation |
 | `bloodnet-cd` | BloodNet (CD-ROM) | the same, read from the ISO image |
+| `carriercommand` | Carrier Command (1989) | title, action game, steering the carrier, the high-resolution view |
 
 ## Running
 

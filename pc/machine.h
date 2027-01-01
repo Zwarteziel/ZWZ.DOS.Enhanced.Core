@@ -201,9 +201,21 @@ typedef struct Machine {
     uint32_t sb_block, sb_left;
     uint8_t sb_mixer[256], sb_mixer_idx;
     double sb_rate, sb_t;
+    /* Sound Blaster 16 (machine_enable_sb16): the DSP's commands with a format
+     * (Bxh, Cxh), 16-bit DMA, exact rates, stereo */
+    int pic_read_isr;
+    double sb_gain, spk_gain;   /* how loud the Sound Blaster and the speaker_direct cone are; 0 = 1 */
+    int sb16, sb_dma16, sb_x, sb_x16, sb_xst, sb_xsigned, sb_irq16; double sb_hz;
+    uint16_t dma16_addr[4], dma16_count[4], dma16_base_addr[4], dma16_base_count[4];
+    uint8_t dma16_page[4], dma16_mode[4], dma16_mask, dma16_ff;
+    int16_t *sb_ring_r;
     int16_t *sb_ring; uint32_t sb_wpos, sb_rpos_i; double sb_rpos_f;
     /* PC speaker */
     int spk_on;
+    /* GameInfo.speaker_direct: the moves of the cone (time, new position) not
+     * yet turned into sound, and its position and high-pass filter there */
+    struct { double t; int v; } spk_ev[4096]; unsigned spk_ev_r, spk_ev_w;
+    int spk_dv; double spk_dt, spk_hp;
     /* Tandy/PCjr sound chip (SN76496 at port C0h), sounded in speaker mode 2 */
     uint16_t sn_tone[3]; uint8_t sn_vol[4], sn_noise, sn_latch;
     int sn_cnt[4], sn_out[4]; uint32_t sn_lfsr; double sn_acc, sn_hx, sn_hy; /* + DC blocker state */
@@ -284,6 +296,13 @@ typedef struct Machine {
 
     /* experimental high-resolution 3D view (NULL = off) */
     uint8_t su_codes[16]; int su_n, su_i, su_down; double su_next_us; /* start-up keys */
+    /* who drew each pixel of the planar VGA memory: 65536 bytes, one per
+     * address, a bit set where a routine other than the marked ones drew
+     * last; copies between pages (write mode 1) take the marks along. A game
+     * profile's view allocates it and sets the code ranges (linear); NULL =
+     * not kept. While mark_own is 0 the marked routines count as others. */
+    uint8_t *mark; int mark_own; uint32_t mark_lo[2], mark_hi[2];
+    uint8_t mark_latch;
     void *hires;             /* the game's high-resolution view (GAME.view), or NULL */
     int hires_keep;          /* the caller keeps the picture of machine_render_hires between two calls:
                               * only what changed needs to be drawn again */
@@ -302,6 +321,7 @@ void machine_enable_ems(Machine *m);
 /* sound hardware, also for GAME.dos_setup: the OPL3's second bank, an
  * MPU-401 at 330h, a Sound Blaster Pro (e.g. 0x220, IRQ 7, DMA 1) */
 void machine_enable_opl3(Machine *m);
+void machine_enable_sb16(Machine *m, int base, int irq, int dma, int dma16);   /* dma16: 5-7, or the same as dma for a card without a 16-bit channel */
 void machine_enable_mpu(Machine *m);
 void machine_enable_sb(Machine *m, int base, int irq, int dma);
 /* where the MIDI of the MPU-401 goes (NULL = nowhere); the machine closes

@@ -1,0 +1,26 @@
+# Carrier Command (1989): title, action game, steering the carrier, the high-resolution view
+3000 down 4b ext
+3001 down 50 ext
+3640 up 4b ext
+3641 up 50 ext
+3900 shot a0
+4000 click 1
+5000 shot a1
+8000 shot a2
+12000 shot b0
+12500 key 48
+13000 down 48
+15000 up 48
+16000 click 2
+17000 joy 0.6 0
+20000 shot b1
+21000 joy -0.4 0.2
+24000 click 1
+25000 shot b2
+26000 hires 4
+27000 hshot b3 4
+28000 joy 0 0
+30000 hshot b4 4
+32000 hshot b5 2
+33000 click 2
+36000 shot b6
