@@ -173,6 +173,7 @@ static int theme_read(const char *v) {
 static void theme_defaults(void) {
     if (theme >= 0) return;
     theme = GAME.menu_theme ? theme_read(GAME.menu_theme) : T_AMBER;
+    if (GAME.menu_opacity) opacity = GAME.menu_opacity;
     memcpy(colour[T_CUSTOM], colour[T_AMBER], sizeof colour[0]);
     /* "window=#102030 title=yellow ..." */
     const char *p = GAME.menu_custom;

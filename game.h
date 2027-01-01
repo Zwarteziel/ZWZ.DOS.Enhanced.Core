@@ -335,6 +335,7 @@ typedef struct GameInfo {
     const MenuItem *menu;
     void (*menu_changed)(struct Machine *m, const char *section, const char *key);
     const char *menu_theme, *menu_custom;
+    int menu_opacity;                   /* percent at the first start, 40 to 100; 0 = 85 */
     /* what a button of the gamepad or joystick can do in this game, for the
      * menu: "O=Engine on/off|joy1=Fire|ALT+P=Pause ..." (values as in
      * [gamepad]); NULL = a short general list */
