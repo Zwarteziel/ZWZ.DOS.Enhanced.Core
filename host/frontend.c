@@ -1081,7 +1081,10 @@ static uint32_t *menu_picture(App *a, int *smooth) {
     int ow, oh;
     if (a->gl) crtgl_output_size(a->gl, &ow, &oh); else SDL_GetRenderOutputSize(a->ren, &ow, &oh);
     /* it may stick out of the picture a little, not out of the window */
-    float s = SDL_min(SDL_min((float)ow / MENU_W, (float)oh / MENU_H), a->dst.w * 1.1f / MENU_W), n = SDL_floorf(s);
+    float s = SDL_min(SDL_min((float)ow / MENU_W, (float)oh / MENU_H), a->dst.w * 1.1f / MENU_W);
+    /* small: 80% of the picture, but not below the size of the font itself */
+    if (menu_small()) s = SDL_min(s, SDL_max(a->dst.w * 0.8f / MENU_W, 1));
+    float n = SDL_floorf(s + 0.001f);
     *smooth = n < s * 0.8f;   /* a whole number would be much too small */
     if (!*smooth) s = n;
     a->menu_at.w = SDL_floorf(MENU_W * s); a->menu_at.h = SDL_floorf(MENU_H * s);

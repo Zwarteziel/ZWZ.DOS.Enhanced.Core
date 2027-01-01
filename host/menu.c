@@ -149,7 +149,7 @@ static uint32_t colour[NTHEME][NCOL] = {
     {0x03141F, 0x3FB4D8, 0xB8F1FF, 0x03141F, 0x03141F, 0x3FB4D8, 0x3FB4D8, 0x03141F, 0x8FE6FF, 0x6FCFEC, 0xC9F5FF, 0x03141F, 0x7FDCF7, 0xFFFFFF},
 };
 
-static int theme = -1, opacity = 85, compact, dbl, hint = 1;   /* theme -1 = not set up yet */
+static int theme = -1, opacity = 85, small, compact, dbl, hint = 1;   /* theme -1 = not set up yet */
 
 static int colour_read(const char *v, uint32_t *c) {
     if (*v == '#') {
@@ -189,6 +189,7 @@ void menu_ini_read(const char *k, const char *v) {
     theme_defaults();
     if (!strcmp(k, "theme")) theme = theme_read(v);
     else if (!strcmp(k, "opacity")) { opacity = atoi(v); if (opacity < 40) opacity = 40; if (opacity > 100) opacity = 100; }
+    else if (!strcmp(k, "size")) small = !strcasecmp(v, "small");
     else if (!strcmp(k, "window")) compact = !strcasecmp(v, "compact");
     else if (!strcmp(k, "start_message")) hint = atoi(v) != 0;
     else if (!strcmp(k, "lines")) dbl = !strcasecmp(v, "double");
@@ -204,6 +205,8 @@ void menu_ini_write(FILE *f) {
         "theme=%s\n"
         "; How much of the game shows behind the menu: 40 to 100 percent, 100 = nothing\n"
         "opacity=%d\n"
+        "; large = as large as fits, small = about 80 percent of the picture\n"
+        "size=%s\n"
         "; framed = a window with the settings in a frame of their own, compact = one frame\n"
         "window=%s\n"
         "; Lines of the frames: single or double\n"
@@ -212,13 +215,16 @@ void menu_ini_write(FILE *f) {
         "start_message=%d\n"
         "; The colours of theme=custom: black, blue, green, cyan, red, magenta, brown,\n"
         "; lightgrey, darkgrey, lightblue, lightgreen, lightcyan, lightred, lightmagenta,\n"
-        "; yellow, white, or any other as #rrggbb\n", theme_name[theme], opacity, compact ? "compact" : "framed", dbl ? "double" : "single", hint);
+        "; yellow, white, or any other as #rrggbb\n", theme_name[theme], opacity, small ? "small" : "large", compact ? "compact" : "framed", dbl ? "double" : "single", hint);
     for (int i = 0; i < NCOL; i++) { char t[16]; fprintf(f, "custom_%s=%s\n", role[i].key, colour_write(colour[T_CUSTOM][i], t, sizeof t)); }
 }
+
+int menu_small(void) { return small; }
 
 static const MenuItem own_items[] = {
     {"Menu", "menu", "theme", "Colours", THEME_CHOICES, .help = "The colours of this menu. With custom you choose them yourself, one by one."},
     {"Menu", "menu", "opacity", "Opacity", NULL, 40, 100, 5, "%", .help = "Lower shows more of the game behind the menu."},
+    {"Menu", "menu", "size", "Menu size", "large=large|small=small", .help = "Small leaves more of the game in view, but the letters are smaller too."},
     {"Menu", "menu", "window", "Layout", "framed=framed|compact=compact", .help = "A window with the settings in a frame of their own, or one small frame."},
     {"Menu", "menu", "lines", "Lines", "single=single|double=double", .help = "The lines of the frames."},
     {"Menu", "menu", "start_message", "Message at the start", MENU_ONOFF, .help = "The line at the start of the game that tells how to open this menu."},

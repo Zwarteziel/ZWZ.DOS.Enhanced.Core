@@ -88,6 +88,7 @@ const MenuItem kots_menu[] = {
 - The items of a game come after those of the core on the same tab; `.after = "hires"` puts one directly under the line with that key.
 - A small block before a line means that its value is not the default, `*` after it that a change works after a restart; the panel on the right says so.
 - An item with the section and key of one of the core's takes its place; with `MENU_HIDE` it only leaves that one out.
+- Size: `size=large` (the default) is as large as fits, `size=small` about 80% of the picture. Both use a whole number of pixels where that comes close enough.
 - Colours: amber (the default), green, white, ice and custom. `GameInfo.menu_theme` chooses another default, `GameInfo.menu_custom` sets the game's own custom colours. The player changes them in the menu or in `[menu]` of the ini file.
 - With the environment variable `LWAC_MENU_CHECK` set, the program says at the start which text does not fit or which key is not in the ini file. `tests/menu.c` tries the menu with random keys and clicks.
 

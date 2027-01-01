@@ -89,6 +89,7 @@ void menu_draw(uint32_t *rgba);
 void menu_ini_read(const char *key, const char *value);
 void menu_ini_write(FILE *f);
 
+int menu_small(void);           /* the size of the menu: 0 = as large as fits, 1 = about 80% of the picture */
 int menu_hint(void);            /* the line at the start of the game about Ctrl+M: 1 = show it */
 const uint8_t *menu_font(int ch);   /* 16 lines of a character, 8 x 16 */
 
