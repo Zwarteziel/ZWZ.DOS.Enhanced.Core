@@ -133,6 +133,12 @@ typedef struct GameInfo {
      * the mouse pointer, the triggers are buttons like the others ('lt' and
      * 'rt', also in [gamepad_layer]) */
     int pad_style;
+    /* PAD_FLIGHT: 1 = the right stick of the gamepad is passed on too, as the
+     * axes 2 and 3 of Machine.joy_axis (-1..1, after the dead zone; -2 = no
+     * gamepad), on every screen, for the profile to use (in Carrier Command:
+     * the speed). The game itself sees a second joystick there, so this is
+     * for games without a game port. */
+    int right_stick;
     /* 1 = the mouse pointer in the window is the game's pointer (games that
      * draw a pointer and use the driver's position): no capture, the system
      * pointer is hidden over the picture. 0 = the mouse is captured and moves

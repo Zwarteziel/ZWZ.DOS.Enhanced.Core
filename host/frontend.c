@@ -1878,7 +1878,9 @@ static void update_stick(App *a, double dt) {
     if (x > 1) x = 1; if (x < -1) x = -1;
     if (y > 1) y = 1; if (y < -1) y = -1;
     if (pointer_menu(a)) { x = 0; y = 0; }
-    machine_joystick(a->m, x, y, -2, -2, a->joy_buttons);
+    float rx = -2, ry = -2;
+    if (GAME.right_stick && a->pad && !a->cfg.rstick_views) { rx = axis(a, SDL_GAMEPAD_AXIS_RIGHTX); ry = axis(a, SDL_GAMEPAD_AXIS_RIGHTY); }
+    machine_joystick(a->m, x, y, rx, ry, a->joy_buttons);
 }
 
 static int arrow_index(SDL_Scancode sc) {
