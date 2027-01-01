@@ -47,7 +47,7 @@ static const struct { int need; MenuItem i; } core_items[] = {
         "Ground dots on the sea and other water too."}},
     {FPS, {"Graphics", "game", "frame_rate", "Frame rate", NULL, 0, 200, 1, " fps", .help =
         "Frames per second. In a game that runs per frame this is its speed too. 0 = as fast as the CPU speed allows."}},
-    {FPS, {"Graphics", "game", "frame_pacing", "Fit to the monitor", "off=off|on=on", .help =
+    {FPS, {"Graphics", "game", "frame_pacing", "Fit fps to monitor", "off=off|on=on", .help =
         "Fits the frame rate to the monitor, so that every frame stays on the screen equally long."}},
 
     {FLIGHT, {"Sound", "game", "sound", "Sound", "0=off|1=AdLib|speaker=PC speaker", .flags = MENU_RESTART, .help =
@@ -299,7 +299,7 @@ void menu_init(void (*set)(const char *, const char *, const char *)) {
         else { memmove(&it[i], &it[i + 1], (size_t)(to - i) * sizeof it[0]); it[to] = one; i--; }
     }
     /* the buttons */
-    snprintf(trigger_actions, sizeof trigger_actions, "%s%s", have & FLIGHT ? "RUDDER=Analog rudder|" : "", actions());
+    snprintf(trigger_actions, sizeof trigger_actions, "%s%s", (have & FLIGHT) && (GAME.rudder || strstr(actions(), "F5/F9")) ? "RUDDER=Analog rudder|" : ""   /* a game with a rudder */, actions());
     for (int k = 0; k < NPAD; k++) {
         int trig = !strcmp(pad_button[k].key, "lt") || !strcmp(pad_button[k].key, "rt");
         MenuItem m = {MENU_PAD, "gamepad", pad_button[k].key, pad_button[k].label, trig ? trigger_actions : actions(), .flags = MENU_KEY};
