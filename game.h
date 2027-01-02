@@ -210,6 +210,12 @@ typedef struct GameInfo {
      * journal): called first in every machine_render; return 1 with rgba,
      * w and h filled in to show it. NULL = none. */
     int (*overlay)(struct Machine *m, uint32_t *rgba, int *w, int *h);
+    /* a layer of the game profile's own over the picture in the window, after
+     * the CRT shader (so that small text can be read), and below the settings
+     * menu: rgba (0xAABBGGRR, w x h = 1280 x 960) covers the whole picture;
+     * return 1 when something was drawn, 0 = nothing now (rgba is then not
+     * looked at). font: the 16 lines of a character of 8 x 16. NULL = none. */
+    int (*window_over)(struct Machine *m, uint32_t *rgba, int w, int h, const uint8_t *(*font)(int));
 
     /* machine hooks */
     void (*scan)(struct Machine *m);    /* about once per emulated second */
@@ -238,6 +244,12 @@ typedef struct GameInfo {
      * (the frame-present routine): to note state that belongs to that
      * frame, e.g. for post_render; NULL = none */
     void (*frame_shown)(struct Machine *m);
+    /* the pictures shown so far, for the frame rate in the title bar and with
+     * Ctrl+F9, where the core's own count does not fit; NULL = the core's */
+    uint64_t (*frames)(struct Machine *m);
+    /* the mouse's speed now, next to Config.mouse_speed (e.g. other for a
+     * pointer than for steering); NULL = 1 */
+    float (*mouse_scale)(struct Machine *m);
     int (*throttle)(struct Machine *m); /* player's throttle 0-255 as the game holds it, or -1 */
     /* called before the instruction at machine.cpu.hook_lin[k], which the
      * profile sets (e.g. from scan once it found the routine); it may change

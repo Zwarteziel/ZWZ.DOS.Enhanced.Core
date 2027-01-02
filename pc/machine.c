@@ -1491,7 +1491,7 @@ void machine_run(Machine *m, double us) {
 }
 
 /* games that wait for the retrace once per frame: the retraces they saw */
-uint64_t machine_frames(Machine *m) { return GAME.frame_by_retrace ? m->retrace_count : m->cpu.watch_hits; }
+uint64_t machine_frames(Machine *m) { return GAME.frames ? GAME.frames(m) : GAME.frame_by_retrace ? m->retrace_count : m->cpu.watch_hits; }
 
 static void pace_hold(Machine *m, CPU *c);
 static void show_hold(Machine *m, CPU *c);

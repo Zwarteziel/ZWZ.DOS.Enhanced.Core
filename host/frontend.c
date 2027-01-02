@@ -1082,6 +1082,25 @@ static void dg_loop(App *a, double dt, double run) {
 }
 #endif
 
+/* GameInfo.window_over */
+static void game_over(App *a) {
+    enum { OW = 1280, OH = 960 };
+    static uint32_t *buf; static SDL_Texture *tex;
+    if (!GAME.window_over || (!buf && !(buf = malloc(OW * OH * sizeof *buf)))) return;
+    if (!GAME.window_over(a->m, buf, OW, OH, menu_font)) return;
+    if (a->gl) {
+        int w = (int)a->dst.w, h = (int)a->dst.h;
+        crtgl_overlay_to(a->gl, buf, OW, OH, (int)a->dst.x, (int)a->dst.y, w, h, w % OW || h % OH);
+        return;
+    }
+    if (!tex) {
+        tex = SDL_CreateTexture(a->ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, OW, OH);
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    }
+    SDL_UpdateTexture(tex, NULL, buf, OW * 4);
+    SDL_RenderTexture(a->ren, tex, NULL, &a->dst);
+}
+
 /* the settings menu lies over the finished picture, after the CRT shader, so
  * its characters stay sharp: whole pixels where the window has room */
 static uint32_t *menu_picture(App *a, int *smooth) {
@@ -1120,6 +1139,7 @@ static void present_gl(App *a, const uint32_t *img, int w, int h) {
         a->shader_name = nm;
     }
     last_hi = hi;
+    game_over(a);
     if (a->menu) {
         int smooth;
         const uint32_t *p = menu_picture(a, &smooth);
@@ -1220,6 +1240,7 @@ static void present(App *a) {
     } else {
         SDL_RenderTexture(a->ren, a->tex, NULL, &a->dst);
     }
+    game_over(a);
     if (a->menu) {
         int smooth;
         const uint32_t *p = menu_picture(a, &smooth);
@@ -2668,7 +2689,7 @@ int main(int argc, char **argv) {
                 /* The game moves its own cursor by the driver's position deltas
                  * one driver unit per screen pixel), so feed relative motion scaled to the
                  * size of the picture on screen. */
-                float scale = SDL_GetWindowPixelDensity(a->win);
+                float scale = SDL_GetWindowPixelDensity(a->win) * (GAME.mouse_scale ? GAME.mouse_scale(a->m) : 1);
                 a->mouse_fx += e.motion.xrel * scale * 320.0f / a->dst.w * a->cfg.mouse_speed;
                 a->mouse_fy += e.motion.yrel * scale * 200.0f / a->dst.h * a->cfg.mouse_speed;
                 int dx = (int)a->mouse_fx, dy = (int)a->mouse_fy;
